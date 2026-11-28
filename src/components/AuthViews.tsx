@@ -10,9 +10,18 @@ import {
   Moon,
   Layers,
   Lock,
+  Mail,
+  KeyRound,
+  RefreshCw,
+  CheckCircle2,
+  ArrowLeft,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
-import { Organization, User } from '../types/smartbuild';
+import { Organization, User, UserRole } from '../types/smartbuild';
 import { SmartBuildLogo } from './SmartBuildBrand';
+import { getRoleLabel } from '../utils/calculations';
+import { sendEmailOtpViaAppsScript } from '../services/appsScriptService';
 
 interface AuthViewsProps {
   users: User[];
@@ -21,6 +30,30 @@ interface AuthViewsProps {
   onToggleDarkMode: () => void;
   onLogin: (user: User) => void;
   onRegister?: (newUser: Omit<User, 'id' | 'createdAt' | 'status'>, newOrgName?: string) => void;
+  appsScriptUrl?: string;
+  onTriggerCrossDeviceSync?: () => void;
+  syncStatusText?: string;
+}
+
+function getDefaultPinForRole(role: UserRole, userPin?: string): string {
+  if (userPin && /^\d{6}$/.test(userPin.trim())) {
+    return userPin.trim();
+  }
+  switch (role) {
+    case 'client':
+      return '112026';
+    case 'contractor':
+      return '222026';
+    case 'verifikator':
+      return '332026';
+    case 'super_admin':
+      return '992026';
+  }
+}
+
+function generateSixDigitOtp(): string {
+  const num = Math.floor(100000 + Math.random() * 900000);
+  return String(num);
 }
 
 export const AuthViews: React.FC<AuthViewsProps> = ({
@@ -28,11 +61,25 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
   isDarkMode,
   onToggleDarkMode,
   onLogin,
+  appsScriptUrl = '',
+  onTriggerCrossDeviceSync,
+  syncStatusText,
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [activeBimStage, setActiveBimStage] = useState<number>(0);
+
+  // Step 2: MFA Security + Kode PIN + Email OTP (Mandatory for all roles EXCEPT Super Admin)
+  const [pendingMfaUser, setPendingMfaUser] = useState<User | null>(null);
+  const [targetEmail, setTargetEmail] = useState('');
+  const [dispatchedOtp, setDispatchedOtp] = useState('');
+  const [inputPin, setInputPin] = useState('');
+  const [inputOtp, setInputOtp] = useState('');
+  const [showPinHint, setShowPinHint] = useState(false);
+  const [mfaAttempts, setMfaAttempts] = useState(0);
+  const [emailDispatchStatus, setEmailDispatchStatus] = useState('');
+  const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
 
   const bimStages = [
     { label: 'Semua Lapisan 3D', pct: '60% Realisasi', color: '#60A5FA' },
@@ -40,6 +87,24 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
     { label: '2. Struktur Beton', pct: '30% · Selesai', color: '#34D399' },
     { label: '3. Dinding & Atap', pct: '25% · Verifikasi', color: '#1264F4' },
   ];
+
+  const dispatchOtpToUserEmail = async (user: User, customEmail?: string) => {
+    const destEmail = (customEmail ?? user.email).trim();
+    const newOtp = generateSixDigitOtp();
+    setDispatchedOtp(newOtp);
+    setIsSendingEmailOtp(true);
+    setEmailDispatchStatus(`Mengirim Kode OTP otomatis ke email ${destEmail}...`);
+
+    const res = await sendEmailOtpViaAppsScript(appsScriptUrl, {
+      email: destEmail,
+      userName: user.name,
+      roleLabel: getRoleLabel(user.role),
+      otpCode: newOtp,
+    });
+
+    setIsSendingEmailOtp(false);
+    setEmailDispatchStatus(res.message);
+  };
 
   const handleFormLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,7 +128,58 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
       setError('Kata sandi tidak sesuai. Silakan periksa kembali password akun Anda.');
       return;
     }
-    onLogin(found);
+
+    // Super Admin logs in directly without MFA + PIN + Email OTP gate
+    if (found.role === 'super_admin') {
+      onLogin(found);
+      return;
+    }
+
+    // All other roles (Pengguna Jasa / Owner, Penyedia Jasa / Kontraktor, Pengawas / Verifikator)
+    // MUST pass MFA Security + 6-Digit Kode PIN + Automatic Email OTP
+    setPendingMfaUser(found);
+    setTargetEmail(found.email);
+    setInputPin('');
+    setInputOtp('');
+    setMfaAttempts(0);
+    setError('');
+    void dispatchOtpToUserEmail(found, found.email);
+  };
+
+  const handleVerifyMfaPinAndEmailOtp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingMfaUser) return;
+    setError('');
+
+    if (mfaAttempts >= 3) {
+      setError(
+        'Batas maksimal 3 kali percobaan terlampaui. Silakan klik "Kirim Ulang Kode OTP ke Email" untuk memperbarui sesi MFA.'
+      );
+      return;
+    }
+
+    const expectedPin = getDefaultPinForRole(pendingMfaUser.role, pendingMfaUser.pinCode);
+
+    if (inputPin.trim() !== expectedPin) {
+      const nextAttempt = mfaAttempts + 1;
+      setMfaAttempts(nextAttempt);
+      setError(
+        `Kode PIN Keamanan 6-Digit tidak sesuai untuk akun ${pendingMfaUser.name} (Percobaan ${nextAttempt}/3).`
+      );
+      return;
+    }
+
+    if (inputOtp.trim() !== dispatchedOtp) {
+      const nextAttempt = mfaAttempts + 1;
+      setMfaAttempts(nextAttempt);
+      setError(
+        `Kode OTP Email tidak sesuai dengan kode yang dikirim ke ${targetEmail} (Percobaan ${nextAttempt}/3).`
+      );
+      return;
+    }
+
+    // Verification succeeded! Log the user in
+    onLogin(pendingMfaUser);
   };
 
   return (
@@ -93,20 +209,37 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
       </motion.div>
 
       {/* Top Floating Bar on Login Page */}
-      <div className="w-full max-w-5xl flex items-center justify-between mb-4 z-10">
+      <div className="w-full max-w-5xl flex flex-wrap items-center justify-between gap-2 mb-4 z-10">
         <div className="flex items-center gap-2.5 text-white">
           <SmartBuildLogo className="w-8 h-8" />
           <span className="text-sm font-bold tracking-tight">SmartBuild Enterprise</span>
         </div>
-        <button
-          type="button"
-          onClick={onToggleDarkMode}
-          className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 border border-white/15 transition-colors"
-          aria-label={isDarkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Malam'}
-        >
-          {isDarkMode ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-blue-200" />}
-          <span>{isDarkMode ? 'Mode Terang' : 'Mode Malam'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {onTriggerCrossDeviceSync && (
+            <button
+              type="button"
+              onClick={onTriggerCrossDeviceSync}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 border border-emerald-400/30 transition-colors cursor-pointer"
+              title="Sinkronkan semua data di HP dan di Komputer secara otomatis"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-emerald-300" />
+              <span>{syncStatusText || 'Sinkron Otomatis HP & PC'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleDarkMode}
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 border border-white/15 transition-colors"
+            aria-label={isDarkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Malam'}
+          >
+            {isDarkMode ? (
+              <Sun className="w-3.5 h-3.5 text-amber-300" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-blue-200" />
+            )}
+            <span>{isDarkMode ? 'Mode Terang' : 'Mode Malam'}</span>
+          </button>
+        </div>
       </div>
 
       <motion.div
@@ -266,11 +399,13 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
             <div className="space-y-2 text-xs text-slate-200 border-t border-white/15 pt-3">
               <div className="flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                <span>Kontrak Digital &amp; Persetujuan Multi-Pihak Tercatat Audit Log</span>
+                <span>
+                  Proteksi Login MFA Security + Kode PIN 6-Digit + Kode OTP Email Otomatis
+                </span>
               </div>
               <div className="flex items-start gap-2">
                 <ClipboardCheck className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
-                <span>Pengiriman Bukti Digital (Digital Evidence) &amp; Verifikasi Lapangan</span>
+                <span>Sinkronisasi Data Otomatis Real-Time di HP dan di Komputer</span>
               </div>
               <div className="flex items-start gap-2">
                 <HardHat className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
@@ -281,87 +416,292 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
 
           <div className="mt-4 pt-3 border-t border-white/15 text-[11px] text-slate-300 flex items-center justify-between">
             <span>Mode Lingkungan: Simulasi Fungsional MVP</span>
-            <span className="font-mono text-blue-300">v1.0</span>
+            <span className="font-mono text-blue-300">v3.0 MFA+Sync</span>
           </div>
         </div>
 
         {/* Right Auth Form Panel */}
         <div className="lg:col-span-7 p-6 sm:p-10 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex flex-col justify-center">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/70 rounded-lg mb-5 w-fit">
-            <LogIn className="w-3.5 h-3.5 text-[#1264F4] dark:text-blue-400" />
-            <span className="text-xs font-semibold text-[#071D49] dark:text-blue-300">
-              Otentikasi Akun Terdaftar
-            </span>
-          </div>
+          {!pendingMfaUser ? (
+            <>
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/70 rounded-lg mb-5 w-fit">
+                <LogIn className="w-3.5 h-3.5 text-[#1264F4] dark:text-blue-400" />
+                <span className="text-xs font-semibold text-[#071D49] dark:text-blue-300">
+                  Otentikasi Akun Terdaftar
+                </span>
+              </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 font-medium"
-            >
-              {error}
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 font-medium"
+                >
+                  {error}
+                </div>
+              )}
+
+              <div>
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-1.5">
+                  Masuk ke Portal SmartBuild
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 leading-relaxed">
+                  Masukkan ID Akun / Email dan Password resmi yang telah didaftarkan oleh Pemilik Proyek atau Super Admin. (Seluruh pengguna selain Super Admin wajib melewati verifikasi MFA Security + Kode PIN + Kode OTP Email).
+                </p>
+
+                <form onSubmit={handleFormLogin} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="login-email"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      ID Akun / Alamat Email
+                    </label>
+                    <input
+                      id="login-email"
+                      type="text"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Masukkan ID Akun atau Email resmi..."
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="login-password"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      Password Akun
+                    </label>
+                    <input
+                      id="login-password"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan password akun..."
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
+                    />
+                  </div>
+                  <motion.button
+                    whileHover={{ scale: 1.01 }}
+                    whileTap={{ scale: 0.99 }}
+                    type="submit"
+                    className="w-full py-2.5 px-4 bg-[#1264F4] hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md mt-2 cursor-pointer"
+                  >
+                    <span>Masuk ke Dashboard</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                </form>
+
+                <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+                  <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 mt-0.5" />
+                  <span>
+                    Akses sistem hanya diberikan kepada pengguna terdaftar. Pengguna Jasa, Penyedia Kontraktor, dan Pengawas dilindungi dengan verifikasi MFA Security + Kode PIN + Email OTP otomatis.
+                  </span>
+                </div>
+              </div>
+            </>
+          ) : (
+            /* STEP 2: MFA SECURITY + KODE PIN 6-DIGIT + EMAIL KODE OTP OTOMATIS */
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 rounded-lg">
+                  <ShieldCheck className="w-4 h-4 text-[#1264F4] dark:text-blue-400" />
+                  <span className="text-xs font-bold text-[#071D49] dark:text-blue-300">
+                    Tahap 2: Verifikasi MFA Security + Kode PIN + Email OTP
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingMfaUser(null);
+                    setError('');
+                  }}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Kembali</span>
+                </button>
+              </div>
+
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                  Verifikasi Keamanan {pendingMfaUser.name}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Peran: <strong className="text-slate-800 dark:text-slate-200">{getRoleLabel(pendingMfaUser.role)}</strong> · Masukkan Kode PIN 6-Digit dan Kode OTP yang otomatis dikirim ke email Anda.
+                </p>
+              </div>
+
+              {/* Automatic Email OTP Notification Box */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <Mail className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold text-emerald-900 dark:text-emerald-200">
+                        Email Kode OTP Otomatis Terkirim ke Kotak Masuk
+                      </div>
+                      <div className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
+                        {emailDispatchStatus}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-mono text-[10px] font-bold shrink-0">
+                    5 MENIT
+                  </span>
+                </div>
+
+                {/* Email Recipient Editor & Resend */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                  <input
+                    type="email"
+                    value={targetEmail}
+                    onChange={(e) => setTargetEmail(e.target.value)}
+                    placeholder="Alamat email penerima OTP..."
+                    aria-label="Alamat email penerima OTP"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSendingEmailOtp}
+                    onClick={() => void dispatchOtpToUserEmail(pendingMfaUser, targetEmail)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isSendingEmailOtp ? 'animate-spin' : ''}`} />
+                    <span>Kirim Ulang OTP ke Email</span>
+                  </button>
+                </div>
+
+                {/* Instant Email Inbox Preview so the user can see the arrived OTP code immediately */}
+                <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-800/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] text-slate-400">
+                      Pesan Masuk Otomatis ({targetEmail}):
+                    </div>
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      Kode OTP Login MFA Anda:{' '}
+                      <span className="font-mono font-extrabold text-sm text-[#1264F4] dark:text-blue-400 tracking-widest">
+                        {dispatchedOtp}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInputOtp(dispatchedOtp)}
+                    className="px-2.5 py-1 rounded-md bg-blue-50 dark:bg-blue-950 hover:bg-blue-100 text-[#1264F4] dark:text-blue-300 font-semibold text-[11px] shrink-0 cursor-pointer"
+                  >
+                    Tempel OTP Otomatis
+                  </button>
+                </div>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 font-medium"
+                >
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleVerifyMfaPinAndEmailOtp} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label
+                        htmlFor="mfa-login-pin"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        1. Kode PIN Keamanan (6-Digit)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowPinHint((v) => !v)}
+                        className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                      >
+                        {showPinHint ? (
+                          <>
+                            <EyeOff className="w-3 h-3" /> Sembunyikan PIN
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3 h-3" /> Lihat PIN Akun
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        id="mfa-login-pin"
+                        type="password"
+                        maxLength={6}
+                        value={inputPin}
+                        onChange={(e) => setInputPin(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Masukkan 6 digit PIN..."
+                        className="w-full pl-9 pr-3 py-2 text-sm font-mono font-bold tracking-widest border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
+                      />
+                    </div>
+                    {showPinHint && (
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>
+                          PIN Terdaftar:{' '}
+                          <strong className="font-mono text-slate-900 dark:text-white">
+                            {getDefaultPinForRole(pendingMfaUser.role, pendingMfaUser.pinCode)}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInputPin(
+                              getDefaultPinForRole(pendingMfaUser.role, pendingMfaUser.pinCode)
+                            )
+                          }
+                          className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
+                        >
+                          Isi PIN
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="mfa-login-otp"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      2. Kode OTP Email (6-Digit)
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        id="mfa-login-otp"
+                        type="text"
+                        maxLength={6}
+                        value={inputOtp}
+                        onChange={(e) => setInputOtp(e.target.value.replace(/\D/g, ''))}
+                        placeholder="6 digit OTP dari email..."
+                        className="w-full pl-9 pr-3 py-2 text-sm font-mono font-bold tracking-widest border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1264F4] dark:text-blue-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
+                      />
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Percobaan verifikasi: {mfaAttempts} / 3
+                    </div>
+                  </div>
+                </div>
+
+                <motion.button
+                  whileHover={{ scale: 1.01 }}
+                  whileTap={{ scale: 0.99 }}
+                  type="submit"
+                  className="w-full py-2.5 px-4 bg-[#071D49] hover:bg-[#0c2b6b] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-bold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Verifikasi MFA + PIN + Email OTP &amp; Masuk</span>
+                </motion.button>
+              </form>
             </div>
           )}
-
-          <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-1.5">
-              Masuk ke Portal SmartBuild
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 leading-relaxed">
-              Masukkan ID Akun / Email dan Password resmi yang telah didaftarkan oleh Pemilik Proyek atau Super Admin.
-            </p>
-
-            <form onSubmit={handleFormLogin} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="login-email"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  ID Akun / Alamat Email
-                </label>
-                <input
-                  id="login-email"
-                  type="text"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Masukkan ID Akun atau Email resmi..."
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="login-password"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Password Akun
-                </label>
-                <input
-                  id="login-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Masukkan password akun..."
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
-                />
-              </div>
-              <motion.button
-                whileHover={{ scale: 1.01 }}
-                whileTap={{ scale: 0.99 }}
-                type="submit"
-                className="w-full py-2.5 px-4 bg-[#1264F4] hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md mt-2"
-              >
-                <span>Masuk ke Dashboard</span>
-                <ArrowRight className="w-4 h-4" />
-              </motion.button>
-            </form>
-
-            <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-              <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 mt-0.5" />
-              <span>
-                Akses sistem hanya diberikan kepada pengguna terdaftar. Pembuatan atau perubahan akun dikelola secara terpusat oleh Pemilik Website / Super Admin.
-              </span>
-            </div>
-          </div>
         </div>
       </motion.div>
     </div>

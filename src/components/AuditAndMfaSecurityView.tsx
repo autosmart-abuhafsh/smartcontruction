@@ -17,6 +17,7 @@ import {
   SmartBuildDatabase,
   UserRole,
 } from '../types/smartbuild';
+import { verifyOwnerSettingsPassword } from '../utils/calculations';
 
 /* ============================================================================
  * MODUL K: AUDIT TRAIL TERPROTEKSI (IMMUTABLE ACTIVITY LOG — BAGIAN 19 PRD)
@@ -538,15 +539,32 @@ const INITIAL_MFA_CHALLENGES: MfaChallengeRecord[] = [
 export const MfaAndPinSecurityView: React.FC<{
   db: SmartBuildDatabase;
   currentRole: UserRole;
+  isOwnerUnlocked: boolean;
+  onSetOwnerUnlocked: (unlocked: boolean) => void;
+  onUpdateUserPin?: (role: UserRole, newPin: string) => void;
   appendLogAndNotif: (
     action: string,
     module: string,
     details: string,
     notif?: Omit<AppNotification, 'id' | 'createdAt' | 'read'>
   ) => void;
-}> = ({ currentRole, appendLogAndNotif }) => {
-  const [roleCredentials, setRoleCredentials] = useState<RolePinCredential[]>(
-    INITIAL_ROLE_PIN_CREDENTIALS
+}> = ({
+  db,
+  currentRole,
+  isOwnerUnlocked,
+  onSetOwnerUnlocked,
+  onUpdateUserPin,
+  appendLogAndNotif,
+}) => {
+  const [ownerPasswordInput, setOwnerPasswordInput] = useState('');
+  const [ownerAuthError, setOwnerAuthError] = useState('');
+  const [showOwnerPassword, setShowOwnerPassword] = useState(false);
+
+  const [roleCredentials, setRoleCredentials] = useState<RolePinCredential[]>(() =>
+    INITIAL_ROLE_PIN_CREDENTIALS.map((cred) => {
+      const dbUser = db.users.find((u) => u.role === cred.role);
+      return dbUser?.pinCode ? { ...cred, pinCode: dbUser.pinCode } : cred;
+    })
   );
   const [mfaHistory, setMfaHistory] = useState<MfaChallengeRecord[]>(INITIAL_MFA_CHALLENGES);
   const [verifiedTokenBanner, setVerifiedTokenBanner] = useState<string>(
@@ -686,6 +704,9 @@ export const MfaAndPinSecurityView: React.FC<{
           : c
       )
     );
+    if (onUpdateUserPin) {
+      onUpdateUserPin(target.role, newPinValue);
+    }
     setEditingPinCredId(null);
     setVerifiedTokenBanner(
       `Kode PIN 6-Digit untuk ${target.userName} (${target.prdRoleCode}) berhasil diperbarui!`
@@ -698,34 +719,130 @@ export const MfaAndPinSecurityView: React.FC<{
     );
   };
 
+  const handleUnlockOwnerMfa = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (verifyOwnerSettingsPassword(ownerPasswordInput)) {
+      onSetOwnerUnlocked(true);
+      setOwnerAuthError('');
+      setOwnerPasswordInput('');
+    } else {
+      setOwnerAuthError('Password pemilik website tidak sesuai. Akses Keamanan MFA ditolak.');
+    }
+  };
+
+  if (!isOwnerUnlocked) {
+    return (
+      <div className="max-w-md mx-auto my-8 sm:my-12">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-xl space-y-5">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#1264F4] text-white flex items-center justify-center shadow-md shrink-0">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="inline-block px-2.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 text-[10px] font-extrabold tracking-wider uppercase">
+                AKSES TERPROTEKSI
+              </span>
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+                Verifikasi Pemilik Website Aplikasi
+              </h1>
+            </div>
+          </div>
+
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            Menu <strong className="text-slate-900 dark:text-white">Keamanan MFA &amp; Kode PIN</strong> dikunci menggunakan password khusus pemilik website aplikasi untuk menjaga keamanan konfigurasi MFA OTP dan Kode PIN seluruh pengguna.
+          </p>
+
+          {ownerAuthError && (
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 font-medium">
+              {ownerAuthError}
+            </div>
+          )}
+
+          <form onSubmit={handleUnlockOwnerMfa} className="space-y-4">
+            <div>
+              <label
+                htmlFor="owner-mfa-password"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5"
+              >
+                Password Pemilik Website Aplikasi
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                <input
+                  id="owner-mfa-password"
+                  type={showOwnerPassword ? 'text' : 'password'}
+                  value={ownerPasswordInput}
+                  onChange={(e) => setOwnerPasswordInput(e.target.value)}
+                  placeholder="Masukkan password pemilik..."
+                  className="w-full pl-10 pr-10 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowOwnerPassword((v) => !v)}
+                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label="Lihat atau sembunyikan password"
+                >
+                  {showOwnerPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#1264F4] hover:bg-blue-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-colors cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              <span>Buka Keamanan MFA Pemilik</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Top Header Card */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xs">
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-900 dark:text-white shrink-0 mt-0.5">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
-              Pusat Keamanan &amp; Multi-Factor Authentication (MFA Backend OTP &amp; Kode PIN)
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              Verifikasi OTP dilakukan di backend dengan masa berlaku 5 menit, pembatasan maksimal 3 kali percobaan, dilengkapi proteksi Kode PIN 6-Digit untuk seluruh pengguna (Citra Ayu Deswina Maharani, Muhajirin Kasim, Ir. Dian Permatasari, MT, dan Rendra Wijaya), dan tidak pernah mencatat secret key di log biasa.
-            </p>
-            <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => openChallengeForRole(activeCredential)}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#071D49] hover:bg-[#0c2b6b] text-white text-xs sm:text-sm font-bold transition-colors shadow-xs cursor-pointer text-center"
-              >
-                Uji Tantangan MFA OTP Sekarang
-              </button>
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Berlaku aktif untuk: Pengguna Jasa · Penyedia Kontraktor · Pengawas · Super Admin
-              </span>
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-900 dark:text-white shrink-0 mt-0.5">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h1 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
+                Pusat Keamanan &amp; Multi-Factor Authentication (MFA Backend OTP &amp; Kode PIN)
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                Verifikasi OTP dilakukan di backend dengan masa berlaku 5 menit, pembatasan maksimal 3 kali percobaan, dilengkapi proteksi Kode PIN 6-Digit serta pengiriman Kode OTP otomatis ke email masing-masing pengguna (Citra Ayu Deswina Maharani, Muhajirin Kasim, dan Ir. Dian Permatasari, MT).
+              </p>
+              <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => openChallengeForRole(activeCredential)}
+                  className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#071D49] hover:bg-[#0c2b6b] text-white text-xs sm:text-sm font-bold transition-colors shadow-xs cursor-pointer text-center"
+                >
+                  Uji Tantangan MFA OTP Sekarang
+                </button>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Berlaku aktif untuk: Pengguna Jasa · Penyedia Kontraktor · Pengawas · Super Admin
+                </span>
+              </div>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => onSetOwnerUnlocked(false)}
+            className="px-3 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 self-start shrink-0 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>Kunci Keamanan MFA</span>
+          </button>
         </div>
       </div>
 

@@ -67,6 +67,8 @@ export interface User {
   id: string;
   loginId?: string;
   password?: string;
+  pinCode?: string;
+  mfaOtpCode?: string;
   name: string;
   email: string;
   role: UserRole;

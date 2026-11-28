@@ -26,6 +26,8 @@ import {
   Scale,
   ShieldCheck,
   FileCheck2,
+  RefreshCw,
+  CheckCircle2,
 } from 'lucide-react';
 import { INITIAL_DATABASE } from './data/seedData';
 import {
@@ -155,6 +157,12 @@ export default function App() {
   const [showNotifPanel, setShowNotifPanel] = useState(false);
   const [isOwnerUsersUnlocked, setIsOwnerUsersUnlocked] = useState(false);
   const [isOwnerSettingsUnlocked, setIsOwnerSettingsUnlocked] = useState(false);
+  const [isOwnerMfaUnlocked, setIsOwnerMfaUnlocked] = useState(false);
+  const [isSyncingDevices, setIsSyncingDevices] = useState(false);
+  const [syncToastMessage, setSyncToastMessage] = useState<string>('');
+  const [lastCrossDeviceSyncTime, setLastCrossDeviceSyncTime] = useState<string>(() =>
+    new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+  );
   const [loadingOverlay, setLoadingOverlay] = useState<{
     visible: boolean;
     message?: string;
@@ -247,9 +255,18 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
+        channel.postMessage({ type: 'DB_UPDATED', timestamp: Date.now() });
+        channel.close();
+      }
     } catch {
       // ignore storage errors
     }
+
+    setLastCrossDeviceSyncTime(
+      new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+    );
 
     if (
       appsScriptConfig.autoSync &&
@@ -258,6 +275,135 @@ export default function App() {
       void syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
     }
   }, [db]);
+
+  // Real-time Cross-Device & Cross-Tab Automatic Sync Listener (HP & Komputer)
+  useEffect(() => {
+    const hydrateFromLatestStorageOrCloud = async () => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<SmartBuildDatabase>;
+          setDb((prev) => sanitizeSmartBuildDatabase({ ...prev, ...parsed }, INITIAL_DATABASE));
+        }
+      } catch {
+        // ignore storage parse error
+      }
+      if (isValidAppsScriptUrl(appsScriptConfig.webAppUrl)) {
+        const pullRes = await pullDatabaseFromAppsScript(appsScriptConfig.webAppUrl);
+        if (
+          pullRes.ok &&
+          pullRes.data &&
+          Array.isArray(pullRes.data.projects) &&
+          pullRes.data.projects.length > 0
+        ) {
+          setDb((prev) =>
+            sanitizeSmartBuildDatabase({ ...prev, ...pullRes.data }, INITIAL_DATABASE)
+          );
+        }
+      }
+      setLastCrossDeviceSyncTime(
+        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      );
+    };
+
+    const handleStorageEvent = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as Partial<SmartBuildDatabase>;
+          setDb((prev) => sanitizeSmartBuildDatabase({ ...prev, ...parsed }, INITIAL_DATABASE));
+          setLastCrossDeviceSyncTime(
+            new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          );
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const handleWindowFocus = () => {
+      void hydrateFromLatestStorageOrCloud();
+    };
+
+    window.addEventListener('storage', handleStorageEvent);
+    window.addEventListener('focus', handleWindowFocus);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
+        channel.onmessage = () => {
+          void hydrateFromLatestStorageOrCloud();
+        };
+      } catch {
+        // ignore
+      }
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleStorageEvent);
+      window.removeEventListener('focus', handleWindowFocus);
+      if (channel) channel.close();
+    };
+  }, [appsScriptConfig.webAppUrl]);
+
+  const handleInstantCrossDeviceSync = async () => {
+    setIsSyncingDevices(true);
+    setSyncToastMessage('Menyinkronkan seluruh 18 tabel data di HP & Komputer...');
+
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
+        channel.postMessage({ type: 'FORCE_SYNC', timestamp: Date.now() });
+        channel.close();
+      }
+    } catch {
+      // ignore
+    }
+
+    if (isValidAppsScriptUrl(appsScriptConfig.webAppUrl)) {
+      const pushRes = await syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
+      const pullRes = await pullDatabaseFromAppsScript(appsScriptConfig.webAppUrl);
+      if (
+        pullRes.ok &&
+        pullRes.data &&
+        Array.isArray(pullRes.data.projects) &&
+        pullRes.data.projects.length > 0
+      ) {
+        setDb((prev) =>
+          sanitizeSmartBuildDatabase({ ...prev, ...pullRes.data }, INITIAL_DATABASE)
+        );
+      }
+      setAppsScriptConfig((prev) => ({
+        ...prev,
+        autoSync: true,
+        connectionStatus: pushRes.ok ? 'connected' : prev.connectionStatus,
+        lastSyncedAt: new Date().toISOString(),
+        lastMessage:
+          'Sinkronisasi Otomatis HP & Komputer berhasil dijalankan ke Cloud Google Sheets.',
+      }));
+    } else {
+      setAppsScriptConfig((prev) => ({
+        ...prev,
+        autoSync: true,
+        lastSyncedAt: new Date().toISOString(),
+      }));
+    }
+
+    const timeNow = new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setLastCrossDeviceSyncTime(timeNow);
+    setIsSyncingDevices(false);
+    setSyncToastMessage(
+      `Semua data di HP dan di Komputer telah tersinkron otomatis (${timeNow} WIB).`
+    );
+    window.setTimeout(() => {
+      setSyncToastMessage('');
+    }, 4500);
+  };
 
   useEffect(() => {
     try {
@@ -915,6 +1061,13 @@ export default function App() {
           organizations={db.organizations}
           isDarkMode={isDarkMode}
           onToggleDarkMode={() => setIsDarkMode((d) => !d)}
+          appsScriptUrl={appsScriptConfig.webAppUrl}
+          onTriggerCrossDeviceSync={() => void handleInstantCrossDeviceSync()}
+          syncStatusText={
+            isSyncingDevices
+              ? 'Menyinkronkan HP & PC...'
+              : `Sinkron Otomatis HP & PC (${lastCrossDeviceSyncTime})`
+          }
           onLogin={(user) => {
             triggerLoadingAnimation(
               `Menyiapkan Ruang Kerja ${user.name}...`,
@@ -1041,7 +1194,8 @@ export default function App() {
                 <Icon className="w-4 h-4 shrink-0" />
                 <span>{item.label}</span>
                 {((item.id === 'users' && !isOwnerUsersUnlocked) ||
-                  (item.id === 'settings' && !isOwnerSettingsUnlocked)) && (
+                  (item.id === 'settings' && !isOwnerSettingsUnlocked) ||
+                  (item.id === 'mfa' && !isOwnerMfaUnlocked)) && (
                   <Lock className="w-3.5 h-3.5 ml-auto text-amber-400 shrink-0" />
                 )}
               </button>
@@ -1050,6 +1204,14 @@ export default function App() {
         </nav>
 
         <div className="p-3 border-t border-white/10 space-y-2">
+          <button
+            type="button"
+            onClick={() => void handleInstantCrossDeviceSync()}
+            className="w-full px-3 py-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDevices ? 'animate-spin' : ''}`} />
+            <span>Sinkron Otomatis HP &amp; PC</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1130,7 +1292,8 @@ export default function App() {
                     <Icon className="w-4 h-4 shrink-0" />
                     <span>{item.label}</span>
                     {((item.id === 'users' && !isOwnerUsersUnlocked) ||
-                      (item.id === 'settings' && !isOwnerSettingsUnlocked)) && (
+                      (item.id === 'settings' && !isOwnerSettingsUnlocked) ||
+                      (item.id === 'mfa' && !isOwnerMfaUnlocked)) && (
                       <Lock className="w-3.5 h-3.5 ml-auto text-amber-400 shrink-0" />
                     )}
                   </button>
@@ -1139,6 +1302,17 @@ export default function App() {
             </nav>
 
             <div className="p-3 border-t border-white/10 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void handleInstantCrossDeviceSync();
+                  setMobileSidebarOpen(false);
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDevices ? 'animate-spin' : ''}`} />
+                <span>Sinkron Otomatis HP &amp; PC</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1179,8 +1353,24 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Zone: Dark Mode Toggle, Notifications & Logout */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Right Zone: Instant Cross-Device Sync (HP & PC), Dark Mode Toggle, Notifications & Logout */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Tombol Semua Data di HP & Komputer Langsung Otomatis Sinkron */}
+            <button
+              type="button"
+              onClick={() => void handleInstantCrossDeviceSync()}
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              title="Semua data di HP dan di Komputer langsung otomatis sinkron"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${
+                  isSyncingDevices ? 'animate-spin' : ''
+                }`}
+              />
+              <span className="hidden md:inline">Sinkron Otomatis HP &amp; PC</span>
+              <span className="md:hidden">Sinkron HP/PC</span>
+            </button>
+
             {/* Dark / Light Mode Toggle */}
             <button
               type="button"
@@ -1258,6 +1448,18 @@ export default function App() {
 
         {/* Main Viewport Content */}
         <main className="flex-1 p-3.5 sm:p-6 max-w-7xl w-full mx-auto">
+          {syncToastMessage && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2 shadow-xs">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>{syncToastMessage}</span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-bold shrink-0">
+                AUTO-SYNC AKTIF
+              </span>
+            </div>
+          )}
+
           {activeMenu === 'dashboard' && (
             <DashboardView
               db={db}
@@ -1385,6 +1587,16 @@ export default function App() {
             <MfaAndPinSecurityView
               db={db}
               currentRole={currentUser.role}
+              isOwnerUnlocked={isOwnerMfaUnlocked}
+              onSetOwnerUnlocked={setIsOwnerMfaUnlocked}
+              onUpdateUserPin={(targetRole, newPin) => {
+                setDb((prev) => ({
+                  ...prev,
+                  users: prev.users.map((u) =>
+                    u.role === targetRole ? { ...u, pinCode: newPin } : u
+                  ),
+                }));
+              }}
               appendLogAndNotif={(action, moduleName, details) => {
                 setDb((prev) => {
                   const { nextLogs, nextNotifs } = appendLogAndNotif(

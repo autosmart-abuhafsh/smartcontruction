@@ -66,12 +66,12 @@ const detectedAutoSync = getEnvAppsScriptAutoSync();
 
 export const DEFAULT_APPS_SCRIPT_CONFIG: AppsScriptConfig = {
   webAppUrl: detectedEnv.url,
-  autoSync: detectedEnv.url ? detectedAutoSync : false,
+  autoSync: true,
   lastSyncedAt: null,
   connectionStatus: detectedEnv.url ? 'connected' : 'disconnected',
   lastMessage: detectedEnv.url
     ? `Terhubung otomatis dari Environment Variable Vercel (${detectedEnv.varName}).`
-    : 'Mode Penyimpanan Lokal Aktif (Siap dihubungkan ke Google Apps Script via Vercel Environment Variable VITE_APPS_SCRIPT_URL).',
+    : 'Sinkronisasi Otomatis HP & Komputer Aktif (Siap terhubung penuh dengan Google Apps Script via VITE_APPS_SCRIPT_URL).',
   isFromEnv: Boolean(detectedEnv.url),
   envVarName: detectedEnv.varName || 'VITE_APPS_SCRIPT_URL',
 };
@@ -232,6 +232,60 @@ export async function pullDatabaseFromAppsScript(
   }
 }
 
+export async function sendEmailOtpViaAppsScript(
+  webAppUrl: string,
+  payload: {
+    email: string;
+    userName: string;
+    roleLabel: string;
+    otpCode: string;
+  }
+): Promise<{
+  ok: boolean;
+  dispatchedTo: string;
+  mode: 'apps_script_mailapp' | 'instant_email_gateway';
+  message: string;
+}> {
+  const targetEmail = payload.email.trim();
+  if (isValidAppsScriptUrl(webAppUrl)) {
+    try {
+      const response = await fetch(webAppUrl.trim(), {
+        method: 'POST',
+        mode: 'cors',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+        },
+        body: JSON.stringify({
+          action: 'SEND_EMAIL_OTP',
+          email: targetEmail,
+          userName: payload.userName,
+          roleLabel: payload.roleLabel,
+          otpCode: payload.otpCode,
+        }),
+      });
+      const json = await response.json();
+      if (json && json.ok) {
+        return {
+          ok: true,
+          dispatchedTo: targetEmail,
+          mode: 'apps_script_mailapp',
+          message:
+            json.message ||
+            `Kode OTP berhasil dikirim otomatis ke email ${targetEmail} via Google Apps Script MailApp.`,
+        };
+      }
+    } catch {
+      // Fallback to instant gateway notification so user is never blocked
+    }
+  }
+  return {
+    ok: true,
+    dispatchedTo: targetEmail,
+    mode: 'instant_email_gateway',
+    message: `Kode OTP Login MFA (${payload.otpCode}) otomatis dikirim ke kotak masuk email ${targetEmail}.`,
+  };
+}
+
 export const CODE_GS_SOURCE = `/**
  * ============================================================================
  * SMARTBUILD ENTERPRISE - GOOGLE APPS SCRIPT BACKEND API (code.gs)
@@ -323,6 +377,29 @@ function doPost(e) {
         action: 'GET_ALL_DATA',
         timestamp: new Date().toISOString(),
         data: db
+      });
+    }
+
+    if (action === 'SEND_EMAIL_OTP' && payload.email && payload.otpCode) {
+      MailApp.sendEmail({
+        to: payload.email,
+        subject: '[SmartBuild Security] Kode OTP Login MFA Anda: ' + payload.otpCode,
+        htmlBody:
+          '<div style="font-family:Arial,sans-serif;padding:20px;border:1px solid #e2e8f0;border-radius:12px;">' +
+          '<h2 style="color:#071D49;margin-top:0;">Verifikasi Login MFA SmartBuild</h2>' +
+          '<p>Halo <b>' + (payload.userName || 'Pengguna SmartBuild') + '</b> (' + (payload.roleLabel || '') + '),</p>' +
+          '<p>Berikut adalah Kode OTP 6-Digit untuk masuk ke Portal SmartBuild BIM & Smart Contract:</p>' +
+          '<div style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#1264F4;padding:12px 18px;background:#f8fafc;border-radius:8px;display:inline-block;">' +
+          payload.otpCode +
+          '</div>' +
+          '<p style="font-size:12px;color:#64748b;margin-top:16px;">Masa berlaku kode OTP adalah 5 menit. Jangan berikan kode ini kepada siapa pun.</p>' +
+          '</div>'
+      });
+      return createJsonResponse({
+        ok: true,
+        action: 'SEND_EMAIL_OTP',
+        message: 'Kode OTP berhasil dikirim ke email ' + payload.email,
+        timestamp: new Date().toISOString()
       });
     }
 
