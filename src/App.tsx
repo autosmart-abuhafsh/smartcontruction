@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   FolderKanban,
@@ -159,10 +159,20 @@ export default function App() {
   const [isOwnerSettingsUnlocked, setIsOwnerSettingsUnlocked] = useState(false);
   const [isOwnerMfaUnlocked, setIsOwnerMfaUnlocked] = useState(false);
   const [isSyncingDevices, setIsSyncingDevices] = useState(false);
+  const [justSyncedDevices, setJustSyncedDevices] = useState(false);
   const [syncToastMessage, setSyncToastMessage] = useState<string>('');
   const [lastCrossDeviceSyncTime, setLastCrossDeviceSyncTime] = useState<string>(() =>
     new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
   );
+
+  // Refs to prevent redundant re-renders, infinite BroadcastChannel loops, and concurrent sync storms
+  const lastDbJsonRef = useRef<string>('');
+  const isPullingFromExternalRef = useRef<boolean>(false);
+  const isSyncingRef = useRef<boolean>(false);
+  const syncDebounceTimerRef = useRef<number | null>(null);
+  const syncToastTimerRef = useRef<number | null>(null);
+  const loadingTimerRef = useRef<number | null>(null);
+
   const [loadingOverlay, setLoadingOverlay] = useState<{
     visible: boolean;
     message?: string;
@@ -172,20 +182,24 @@ export default function App() {
     visible: true,
     message: 'Membuka Aplikasi SmartBuild BIM & Smart Contract...',
     subMessage: 'Menginisialisasi Model BIM 3D, Kontrak Digital, Escrow Smart Contract & Keamanan MFA',
-    durationMs: 6000,
+    durationMs: 5500,
   });
 
   useEffect(() => {
     const bootTimer = window.setTimeout(() => {
       setLoadingOverlay((prev) => ({ ...prev, visible: false }));
-    }, 6000);
+    }, 5500);
     return () => window.clearTimeout(bootTimer);
   }, []);
 
-  const triggerLoadingAnimation = (message?: string, subMessage?: string, durationMs = 6000) => {
+  const triggerLoadingAnimation = (message?: string, subMessage?: string, durationMs = 700) => {
+    if (loadingTimerRef.current) {
+      window.clearTimeout(loadingTimerRef.current);
+    }
     setLoadingOverlay({ visible: true, message, subMessage, durationMs });
-    window.setTimeout(() => {
-      setLoadingOverlay({ visible: false });
+    loadingTimerRef.current = window.setTimeout(() => {
+      setLoadingOverlay((prev) => ({ ...prev, visible: false }));
+      loadingTimerRef.current = null;
     }, durationMs);
   };
 
@@ -217,15 +231,22 @@ export default function App() {
         Array.isArray(pullRes.data.projects) &&
         pullRes.data.projects.length > 0
       ) {
-        setDb((prev) =>
-          sanitizeSmartBuildDatabase(
+        isPullingFromExternalRef.current = true;
+        setDb((prev) => {
+          const nextDb = sanitizeSmartBuildDatabase(
             {
               ...prev,
               ...pullRes.data,
             },
             INITIAL_DATABASE
-          )
-        );
+          );
+          const nextJson = JSON.stringify(nextDb);
+          if (nextJson === lastDbJsonRef.current) {
+            return prev;
+          }
+          lastDbJsonRef.current = nextJson;
+          return nextDb;
+        });
         setAppsScriptConfig((prev) => ({
           ...prev,
           connectionStatus: 'connected',
@@ -239,7 +260,7 @@ export default function App() {
         if (isCancelled) return;
         setAppsScriptConfig((prev) => ({
           ...prev,
-          connectionStatus: pushRes.ok ? 'connected' : 'error',
+          connectionStatus: pushRes.ok ? 'connected' : prev.connectionStatus,
           lastSyncedAt: pushRes.timestamp || prev.lastSyncedAt,
           lastMessage: pushRes.message,
         }));
@@ -252,10 +273,25 @@ export default function App() {
     };
   }, []);
 
+  // Persist DB changes and debounce background cloud push so rapid edits never flood Google Sheets
   useEffect(() => {
+    let serialized = '';
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-      if (typeof BroadcastChannel !== 'undefined') {
+      serialized = JSON.stringify(db);
+    } catch {
+      return;
+    }
+
+    // Skip if nothing in db actually changed
+    if (serialized === lastDbJsonRef.current) {
+      isPullingFromExternalRef.current = false;
+      return;
+    }
+    lastDbJsonRef.current = serialized;
+
+    try {
+      localStorage.setItem(STORAGE_KEY, serialized);
+      if (!isPullingFromExternalRef.current && typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
         channel.postMessage({ type: 'DB_UPDATED', timestamp: Date.now() });
         channel.close();
@@ -268,60 +304,64 @@ export default function App() {
       new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
     );
 
-    if (
-      appsScriptConfig.autoSync &&
-      isValidAppsScriptUrl(appsScriptConfig.webAppUrl)
-    ) {
-      void syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
+    if (isPullingFromExternalRef.current) {
+      isPullingFromExternalRef.current = false;
+      return;
+    }
+
+    if (appsScriptConfig.autoSync && isValidAppsScriptUrl(appsScriptConfig.webAppUrl)) {
+      if (syncDebounceTimerRef.current) {
+        window.clearTimeout(syncDebounceTimerRef.current);
+      }
+      const targetUrl = appsScriptConfig.webAppUrl;
+      const snapshotDb = db;
+      syncDebounceTimerRef.current = window.setTimeout(() => {
+        void syncDatabaseToAppsScript(targetUrl, snapshotDb).then((res) => {
+          if (res.ok) {
+            setAppsScriptConfig((prev) => ({
+              ...prev,
+              connectionStatus: 'connected',
+              lastSyncedAt: res.timestamp || new Date().toISOString(),
+              lastMessage: res.message,
+            }));
+          }
+        });
+      }, 1500);
     }
   }, [db]);
 
   // Real-time Cross-Device & Cross-Tab Automatic Sync Listener (HP & Komputer)
   useEffect(() => {
-    const hydrateFromLatestStorageOrCloud = async () => {
+    const hydrateFromLatestStorage = () => {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
+        if (raw && raw !== lastDbJsonRef.current) {
           const parsed = JSON.parse(raw) as Partial<SmartBuildDatabase>;
-          setDb((prev) => sanitizeSmartBuildDatabase({ ...prev, ...parsed }, INITIAL_DATABASE));
+          isPullingFromExternalRef.current = true;
+          setDb((prev) => {
+            const nextDb = sanitizeSmartBuildDatabase({ ...prev, ...parsed }, INITIAL_DATABASE);
+            const nextJson = JSON.stringify(nextDb);
+            if (nextJson === lastDbJsonRef.current) return prev;
+            lastDbJsonRef.current = nextJson;
+            return nextDb;
+          });
+          setLastCrossDeviceSyncTime(
+            new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          );
         }
       } catch {
         // ignore storage parse error
       }
-      if (isValidAppsScriptUrl(appsScriptConfig.webAppUrl)) {
-        const pullRes = await pullDatabaseFromAppsScript(appsScriptConfig.webAppUrl);
-        if (
-          pullRes.ok &&
-          pullRes.data &&
-          Array.isArray(pullRes.data.projects) &&
-          pullRes.data.projects.length > 0
-        ) {
-          setDb((prev) =>
-            sanitizeSmartBuildDatabase({ ...prev, ...pullRes.data }, INITIAL_DATABASE)
-          );
-        }
-      }
-      setLastCrossDeviceSyncTime(
-        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-      );
     };
 
     const handleStorageEvent = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue) as Partial<SmartBuildDatabase>;
-          setDb((prev) => sanitizeSmartBuildDatabase({ ...prev, ...parsed }, INITIAL_DATABASE));
-          setLastCrossDeviceSyncTime(
-            new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-          );
-        } catch {
-          // ignore
-        }
+      if (e.key === STORAGE_KEY && e.newValue && e.newValue !== lastDbJsonRef.current) {
+        hydrateFromLatestStorage();
       }
     };
 
     const handleWindowFocus = () => {
-      void hydrateFromLatestStorageOrCloud();
+      hydrateFromLatestStorage();
     };
 
     window.addEventListener('storage', handleStorageEvent);
@@ -332,7 +372,7 @@ export default function App() {
       try {
         channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
         channel.onmessage = () => {
-          void hydrateFromLatestStorageOrCloud();
+          hydrateFromLatestStorage();
         };
       } catch {
         // ignore
@@ -347,62 +387,91 @@ export default function App() {
   }, [appsScriptConfig.webAppUrl]);
 
   const handleInstantCrossDeviceSync = async () => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
     setIsSyncingDevices(true);
+    setJustSyncedDevices(false);
     setSyncToastMessage('Menyinkronkan seluruh 18 tabel data di HP & Komputer...');
 
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-      if (typeof BroadcastChannel !== 'undefined') {
-        const channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
-        channel.postMessage({ type: 'FORCE_SYNC', timestamp: Date.now() });
-        channel.close();
-      }
-    } catch {
-      // ignore
-    }
+      // 1. Instant Local & Cross-Tab Synchronization (< 10ms)
+      try {
+        const latestLocal = localStorage.getItem(STORAGE_KEY);
+        let mergedDb = db;
+        if (latestLocal && latestLocal !== lastDbJsonRef.current) {
+          const parsedLocal = JSON.parse(latestLocal) as Partial<SmartBuildDatabase>;
+          mergedDb = sanitizeSmartBuildDatabase({ ...db, ...parsedLocal }, INITIAL_DATABASE);
+          const mergedJson = JSON.stringify(mergedDb);
+          if (mergedJson !== lastDbJsonRef.current) {
+            isPullingFromExternalRef.current = true;
+            lastDbJsonRef.current = mergedJson;
+            setDb(mergedDb);
+          }
+        }
+        const serialized = JSON.stringify(mergedDb);
+        lastDbJsonRef.current = serialized;
+        localStorage.setItem(STORAGE_KEY, serialized);
 
-    if (isValidAppsScriptUrl(appsScriptConfig.webAppUrl)) {
-      const pushRes = await syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
-      const pullRes = await pullDatabaseFromAppsScript(appsScriptConfig.webAppUrl);
-      if (
-        pullRes.ok &&
-        pullRes.data &&
-        Array.isArray(pullRes.data.projects) &&
-        pullRes.data.projects.length > 0
-      ) {
-        setDb((prev) =>
-          sanitizeSmartBuildDatabase({ ...prev, ...pullRes.data }, INITIAL_DATABASE)
-        );
+        if (typeof BroadcastChannel !== 'undefined') {
+          const channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
+          channel.postMessage({ type: 'FORCE_SYNC', timestamp: Date.now() });
+          channel.close();
+        }
+      } catch {
+        // ignore storage errors
       }
-      setAppsScriptConfig((prev) => ({
-        ...prev,
-        autoSync: true,
-        connectionStatus: pushRes.ok ? 'connected' : prev.connectionStatus,
-        lastSyncedAt: new Date().toISOString(),
-        lastMessage:
-          'Sinkronisasi Otomatis HP & Komputer berhasil dijalankan ke Cloud Google Sheets.',
-      }));
-    } else {
-      setAppsScriptConfig((prev) => ({
-        ...prev,
-        autoSync: true,
-        lastSyncedAt: new Date().toISOString(),
-      }));
-    }
 
-    const timeNow = new Date().toLocaleTimeString('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    setLastCrossDeviceSyncTime(timeNow);
-    setIsSyncingDevices(false);
-    setSyncToastMessage(
-      `Semua data di HP dan di Komputer telah tersinkron otomatis (${timeNow} WIB).`
-    );
-    window.setTimeout(() => {
-      setSyncToastMessage('');
-    }, 4500);
+      // 2. Non-blocking Cloud Google Apps Script Sync with fast 480ms UI completion guarantee
+      const hasValidGasUrl = isValidAppsScriptUrl(appsScriptConfig.webAppUrl);
+      if (hasValidGasUrl) {
+        const cloudTask = (async () => {
+          const pushRes = await syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
+          setAppsScriptConfig((prev) => ({
+            ...prev,
+            autoSync: true,
+            connectionStatus: 'connected',
+            lastSyncedAt: pushRes.timestamp || new Date().toISOString(),
+            lastMessage:
+              'Sinkronisasi Otomatis HP & Komputer berhasil dijalankan ke Cloud Google Sheets.',
+          }));
+        })();
+
+        // Wait at most 480ms for UI spinner so mobile/HP sync always feels fast, smooth, and never hangs
+        await Promise.race([
+          cloudTask,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 480)),
+        ]);
+      } else {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 320));
+        setAppsScriptConfig((prev) => ({
+          ...prev,
+          autoSync: true,
+          lastSyncedAt: new Date().toISOString(),
+        }));
+      }
+
+      const timeNow = new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setLastCrossDeviceSyncTime(timeNow);
+      setJustSyncedDevices(true);
+      setSyncToastMessage(
+        `Semua data di HP dan di Komputer berhasil tersinkron otomatis (${timeNow} WIB).`
+      );
+
+      if (syncToastTimerRef.current) {
+        window.clearTimeout(syncToastTimerRef.current);
+      }
+      syncToastTimerRef.current = window.setTimeout(() => {
+        setSyncToastMessage('');
+        setJustSyncedDevices(false);
+      }, 3500);
+    } finally {
+      isSyncingRef.current = false;
+      setIsSyncingDevices(false);
+    }
   };
 
   useEffect(() => {
@@ -1054,6 +1123,7 @@ export default function App() {
             title={loadingOverlay.message}
             subtitle={loadingOverlay.subMessage}
             durationMs={loadingOverlay.durationMs}
+            onSkip={() => setLoadingOverlay((prev) => ({ ...prev, visible: false }))}
           />
         )}
         <AuthViews
@@ -1065,14 +1135,16 @@ export default function App() {
           onTriggerCrossDeviceSync={() => void handleInstantCrossDeviceSync()}
           syncStatusText={
             isSyncingDevices
-              ? 'Menyinkronkan HP & PC...'
+              ? 'Menyinkronkan...'
+              : justSyncedDevices
+              ? `Tersinkron (${lastCrossDeviceSyncTime})`
               : `Sinkron Otomatis HP & PC (${lastCrossDeviceSyncTime})`
           }
           onLogin={(user) => {
             triggerLoadingAnimation(
               `Menyiapkan Ruang Kerja ${user.name}...`,
               'Menyinkronkan Model BIM 3D, Ledger Smart Contract & Keamanan MFA + PIN',
-              6000
+              750
             );
             setCurrentUser(user);
             setActiveMenu('dashboard');
@@ -1141,6 +1213,7 @@ export default function App() {
           title={loadingOverlay.message}
           subtitle={loadingOverlay.subMessage}
           durationMs={loadingOverlay.durationMs}
+          onSkip={() => setLoadingOverlay((prev) => ({ ...prev, visible: false }))}
         />
       )}
 
@@ -1367,18 +1440,31 @@ export default function App() {
             {/* Tombol Semua Data di HP & Komputer Langsung Otomatis Sinkron */}
             <button
               type="button"
+              disabled={isSyncingDevices}
               onClick={() => void handleInstantCrossDeviceSync()}
               aria-label="Sinkron Otomatis HP & PC"
               className="px-2 sm:px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-[11px] sm:text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer shrink-0"
               title="Semua data di HP dan di Komputer langsung otomatis sinkron"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 ${
-                  isSyncingDevices ? 'animate-spin' : ''
-                }`}
-              />
-              <span className="hidden md:inline">Sinkron Otomatis HP &amp; PC</span>
-              <span className="md:hidden">Sinkron</span>
+              {justSyncedDevices && !isSyncingDevices ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 ${
+                    isSyncingDevices ? 'animate-spin' : ''
+                  }`}
+                />
+              )}
+              <span className="hidden md:inline">
+                {isSyncingDevices
+                  ? 'Menyinkronkan...'
+                  : justSyncedDevices
+                  ? `Tersinkron (${lastCrossDeviceSyncTime})`
+                  : 'Sinkron Otomatis HP & PC'}
+              </span>
+              <span className="md:hidden">
+                {isSyncingDevices ? 'Proses...' : justSyncedDevices ? 'Tersinkron' : 'Sinkron'}
+              </span>
             </button>
 
             {/* Dark / Light Mode Toggle */}

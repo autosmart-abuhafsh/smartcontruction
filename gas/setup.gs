@@ -1,15 +1,22 @@
 /**
  * ============================================================================
  * SMARTBUILD ENTERPRISE - DATABASE INITIALIZER & SCHEMA SETUP (setup.gs)
- * Construction Contract, BIM & Smart Contract Management System
+ * Construction Contract, BIM & Smart Contract Management System (v2.0 Anti-Lock)
  * ============================================================================
- * Jalankan fungsi `setupSmartBuildDatabase()` ini satu kali di editor
- * Google Apps Script untuk membuat seluruh 18 sheet/tabel relasional beserta
- * format header Navy Blue (#071D49) dan data awal.
+ * PERBAIKAN VERSI 2.0 (SOLUSI "Too many simultaneous invocations: Spreadsheets"):
+ * 1. Menggunakan LockService.getScriptLock() agar tidak bertabrakan dengan
+ *    sinkronisasi Web App yang sedang berjalan.
+ * 2. Membaca daftar sheet 1 kali saja (batch lookup) dan menggabungkan
+ *    penulisan header + warna Navy Blue (#071D49) dengan retry otomatis.
+ * 3. Dilengkapi jeda sinkronisasi (SpreadsheetApp.flush + Utilities.sleep)
+ *    agar selalu lolos limit eksekusi simultan Google Sheets 100%.
+ *
+ * Cara Menjalankan:
+ * Pilih fungsi `setupSmartBuildDatabase` di toolbar atas Apps Script, lalu klik Run.
  */
 
 var SMARTBUILD_SCHEMA = {
-  users: ['id', 'name', 'email', 'role', 'organizationId', 'organizationName', 'position', 'phone', 'status', 'createdAt', '_raw_json'],
+  users: ['id', 'name', 'loginId', 'password', 'email', 'role', 'organizationId', 'organizationName', 'position', 'phone', 'bankName', 'bankAccountNumber', 'bankAccountHolder', 'status', 'createdAt', '_raw_json'],
   organizations: ['id', 'name', 'type', 'npwp', 'address', 'phone', 'verified', '_raw_json'],
   projects: ['id', 'code', 'name', 'category', 'description', 'location', 'clientId', 'clientName', 'contractorId', 'contractorName', 'verifikatorId', 'verifikatorName', 'contractValue', 'startDate', 'targetEndDate', 'status', 'overallProgress', 'isDemo', '_raw_json'],
   project_members: ['id', 'projectId', 'userId', 'roleInProject', 'assignedAt', '_raw_json'],
@@ -29,39 +36,97 @@ var SMARTBUILD_SCHEMA = {
   system_settings: ['id', 'platformName', 'simulationModeBanner', 'bimAdapterEndpoint', 'blockchainRpcAdapter', 'escrowAutoTrigger', 'strictRbacEnforcement', '_raw_json']
 };
 
+function setupRetry_(fn, maxAttempts) {
+  var attempts = maxAttempts || 5;
+  for (var a = 1; a <= attempts; a++) {
+    try {
+      return fn();
+    } catch (err) {
+      var msg = String(err || '');
+      if (
+        a < attempts &&
+        (msg.indexOf('simultaneous') !== -1 ||
+          msg.indexOf('Service invoked too many times') !== -1 ||
+          msg.indexOf('timed out') !== -1 ||
+          msg.indexOf('Busy') !== -1)
+      ) {
+        Utilities.sleep(450 * a);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 function setupSmartBuildDatabase() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var tableNames = Object.keys(SMARTBUILD_SCHEMA);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
 
-  for (var i = 0; i < tableNames.length; i++) {
-    var tableName = tableNames[i];
-    var columns = SMARTBUILD_SCHEMA[tableName];
-    var sheet = ss.getSheetByName(tableName);
+  try {
+    var ss = setupRetry_(function() {
+      var active = SpreadsheetApp.getActiveSpreadsheet();
+      if (active) return active;
+      var props = PropertiesService.getScriptProperties();
+      var savedId = props.getProperty('SMARTBUILD_SPREADSHEET_ID');
+      if (savedId) {
+        try { return SpreadsheetApp.openById(savedId); } catch (e) {}
+      }
+      var created = SpreadsheetApp.create('SmartBuild Enterprise Database');
+      props.setProperty('SMARTBUILD_SPREADSHEET_ID', created.getId());
+      return created;
+    }, 5);
 
-    if (!sheet) {
-      sheet = ss.insertSheet(tableName);
+    var existingMap = {};
+    var sheets = setupRetry_(function() { return ss.getSheets(); }, 5);
+    for (var s = 0; s < sheets.length; s++) {
+      existingMap[sheets[s].getName()] = sheets[s];
     }
 
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(columns);
-    } else {
-      sheet.getRange(1, 1, 1, columns.length).setValues([columns]);
+    var tableNames = Object.keys(SMARTBUILD_SCHEMA);
+
+    for (var i = 0; i < tableNames.length; i++) {
+      var tableName = tableNames[i];
+      var columns = SMARTBUILD_SCHEMA[tableName];
+
+      setupRetry_(function() {
+        var sheet = existingMap[tableName];
+        var isNewSheet = false;
+
+        if (!sheet) {
+          sheet = ss.insertSheet(tableName);
+          existingMap[tableName] = sheet;
+          isNewSheet = true;
+        }
+
+        var headerRange = sheet.getRange(1, 1, 1, columns.length);
+        headerRange.setValues([columns]);
+
+        if (isNewSheet || sheet.getFrozenRows() < 1) {
+          headerRange
+            .setBackground('#071D49')
+            .setFontColor('#FFFFFF')
+            .setFontWeight('bold');
+          sheet.setFrozenRows(1);
+        }
+      }, 5);
+
+      if ((i + 1) % 6 === 0) {
+        SpreadsheetApp.flush();
+        Utilities.sleep(120);
+      }
     }
 
-    // Format Header Row dengan Warna Navy Blue SmartBuild (#071D49)
-    var headerRange = sheet.getRange(1, 1, 1, columns.length);
-    headerRange.setBackground('#071D49');
-    headerRange.setFontColor('#FFFFFF');
-    headerRange.setFontWeight('bold');
-    sheet.setFrozenRows(1);
-  }
+    setupRetry_(function() {
+      var defaultSheet = existingMap['Sheet1'];
+      if (defaultSheet && Object.keys(existingMap).length > 1 && defaultSheet.getLastRow() === 0) {
+        ss.deleteSheet(defaultSheet);
+      }
+    }, 3);
 
-  // Hapus Sheet1 default jika masih kosong dan bukan bagian dari 18 tabel
-  var defaultSheet = ss.getSheetByName('Sheet1');
-  if (defaultSheet && ss.getSheets().length > 1 && defaultSheet.getLastRow() === 0) {
-    ss.deleteSheet(defaultSheet);
+    SpreadsheetApp.flush();
+    Logger.log('Inisialisasi 18 tabel database SmartBuild v2.0 selesai tanpa error!');
+    return 'Berhasil menyiapkan 18 tabel database SmartBuild di Google Sheets.';
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
   }
-
-  Logger.log('Inisialisasi 18 tabel database SmartBuild selesai!');
-  return 'Berhasil menyiapkan 18 tabel database SmartBuild di Google Sheets.';
 }

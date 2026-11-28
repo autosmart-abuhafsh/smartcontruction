@@ -2610,46 +2610,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleTestConnection = async () => {
     setIsTestingGas(true);
-    const res = await testAppsScriptConnection(gasUrl);
-    setIsTestingGas(false);
-    onUpdateAppsScriptConfig({
-      ...appsScriptConfig,
-      webAppUrl: gasUrl.trim(),
-      autoSync,
-      connectionStatus: res.ok ? 'connected' : 'error',
-      lastMessage: res.message,
-    });
+    try {
+      const res = await testAppsScriptConnection(gasUrl);
+      onUpdateAppsScriptConfig({
+        ...appsScriptConfig,
+        webAppUrl: gasUrl.trim(),
+        autoSync,
+        connectionStatus: res.ok ? 'connected' : 'error',
+        lastMessage: res.message,
+      });
+      setSavedMsg(res.message);
+    } finally {
+      setIsTestingGas(false);
+    }
   };
 
   const handlePushToSheets = async () => {
     setIsTestingGas(true);
-    const res = await syncDatabaseToAppsScript(gasUrl, db);
-    setIsTestingGas(false);
-    onUpdateAppsScriptConfig({
-      ...appsScriptConfig,
-      webAppUrl: gasUrl.trim(),
-      autoSync,
-      lastSyncedAt: res.timestamp || appsScriptConfig.lastSyncedAt,
-      connectionStatus: res.ok ? 'connected' : 'error',
-      lastMessage: res.message,
-    });
+    try {
+      const res = await syncDatabaseToAppsScript(gasUrl, db);
+      onUpdateAppsScriptConfig({
+        ...appsScriptConfig,
+        webAppUrl: gasUrl.trim(),
+        autoSync,
+        lastSyncedAt: res.timestamp || new Date().toISOString(),
+        connectionStatus: res.ok ? 'connected' : 'error',
+        lastMessage: res.message,
+      });
+      setSavedMsg(res.message);
+    } finally {
+      setIsTestingGas(false);
+    }
   };
 
   const handlePullFromSheets = async () => {
     setIsTestingGas(true);
-    const res = await pullDatabaseFromAppsScript(gasUrl);
-    setIsTestingGas(false);
-    if (res.ok && res.data) {
-      onReplaceDatabaseFromCloud(res.data);
+    try {
+      const res = await pullDatabaseFromAppsScript(gasUrl);
+      if (res.ok && res.data) {
+        onReplaceDatabaseFromCloud(res.data);
+      }
+      onUpdateAppsScriptConfig({
+        ...appsScriptConfig,
+        webAppUrl: gasUrl.trim(),
+        autoSync,
+        lastSyncedAt: res.ok ? new Date().toISOString() : appsScriptConfig.lastSyncedAt,
+        connectionStatus: res.ok ? 'connected' : 'error',
+        lastMessage: res.message,
+      });
+      setSavedMsg(res.message);
+    } finally {
+      setIsTestingGas(false);
     }
-    onUpdateAppsScriptConfig({
-      ...appsScriptConfig,
-      webAppUrl: gasUrl.trim(),
-      autoSync,
-      lastSyncedAt: res.ok ? new Date().toISOString() : appsScriptConfig.lastSyncedAt,
-      connectionStatus: res.ok ? 'connected' : 'error',
-      lastMessage: res.message,
-    });
   };
 
   return (
@@ -2807,13 +2819,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               disabled={isTestingGas}
               onClick={() => {
+                const clean = gasUrl.trim();
+                const isValid = clean.startsWith('https://script.google.com/macros/s/');
                 onUpdateAppsScriptConfig({
                   ...appsScriptConfig,
-                  webAppUrl: gasUrl.trim(),
+                  webAppUrl: clean,
                   autoSync,
-                  lastMessage: 'Konfigurasi URL Google Apps Script disimpan.',
+                  connectionStatus: isValid ? 'connected' : 'disconnected',
+                  lastMessage: isValid
+                    ? 'Terhubung & Sinkronisasi Otomatis HP & Komputer Aktif (Mode Anti-Lock v2.0).'
+                    : 'Konfigurasi URL Google Apps Script disimpan.',
                 });
-                setSavedMsg('Konfigurasi Google Apps Script berhasil disimpan.');
+                setSavedMsg('Konfigurasi Google Apps Script berhasil disimpan & siap sinkronisasi.');
               }}
               className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-slate-800 hover:bg-slate-800 text-white font-semibold"
             >

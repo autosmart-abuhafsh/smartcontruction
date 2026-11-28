@@ -51,20 +51,22 @@ export const SmartBuildLoadingOverlay: React.FC<{
   title?: string;
   subtitle?: string;
   durationMs?: number;
+  onSkip?: () => void;
 }> = ({
   title = 'Menyiapkan Aplikasi SmartBuild Smart Contract...',
   subtitle = 'Memuat Model BIM 3D, Kontrak Digital & Mesin Simulasi Smart Contract Escrow',
-  durationMs = 6000,
+  durationMs = 5500,
+  onSkip,
 }) => {
-  const [progress, setProgress] = useState(8);
+  const [progress, setProgress] = useState(12);
 
   useEffect(() => {
     const start = Date.now();
     const timer = window.setInterval(() => {
       const elapsed = Date.now() - start;
       const pct = Math.min(100, Math.round((elapsed / durationMs) * 100));
-      setProgress(Math.max(8, pct));
-    }, 120);
+      setProgress(Math.max(12, pct));
+    }, 100);
     return () => window.clearInterval(timer);
   }, [durationMs]);
 
@@ -75,7 +77,8 @@ export const SmartBuildLoadingOverlay: React.FC<{
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.25 }}
+      transition={{ duration: 0.2 }}
+      onClick={onSkip}
       className="fixed inset-0 z-50 bg-[#071D49]/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-white"
       role="status"
       aria-live="polite"
@@ -143,7 +146,7 @@ export const SmartBuildLoadingOverlay: React.FC<{
         <div className="w-full max-w-xs space-y-2">
           <div className="w-full h-2 bg-white/15 rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-[#1264F4] via-[#60A5FA] to-[#10B981] rounded-full transition-all duration-150"
+              className="h-full bg-gradient-to-r from-[#1264F4] via-[#60A5FA] to-[#10B981] rounded-full transition-all duration-100"
               style={{ width: `${progress}%` }}
             />
           </div>

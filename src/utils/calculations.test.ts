@@ -18,7 +18,10 @@ import {
 } from './calculations';
 import { ContractMilestone, PaymentSchedule, Project } from '../types/smartbuild';
 import {
+  CODE_GS_SOURCE,
+  SETUP_GS_SOURCE,
   isValidAppsScriptUrl,
+  prepareDatabaseForCloudSync,
   resolveInitialAppsScriptConfig,
 } from '../services/appsScriptService';
 import { INITIAL_DATABASE } from '../data/seedData';
@@ -223,3 +226,37 @@ test('computeDashboardStats aggregates financial and progress KPIs correctly', (
   assert.equal(stats.averageProgress, 40);
   assert.equal(stats.pendingVerificationsCount, 1);
 });
+
+test('CODE_GS_SOURCE and SETUP_GS_SOURCE are valid JS, use LockService, and heal stale error configs', () => {
+  // Verify both Apps Script files parse cleanly without syntax errors
+  assert.doesNotThrow(() => new Function(CODE_GS_SOURCE));
+  assert.doesNotThrow(() => new Function(SETUP_GS_SOURCE));
+
+  // Verify Anti-Lock v2.0 protections exist in both scripts
+  assert.equal(CODE_GS_SOURCE.includes('LockService.getScriptLock()'), true);
+  assert.equal(CODE_GS_SOURCE.includes('CacheService.getScriptCache()'), true);
+  assert.equal(SETUP_GS_SOURCE.includes('LockService.getScriptLock()'), true);
+  assert.equal(SETUP_GS_SOURCE.includes('SpreadsheetApp.flush()'), true);
+
+  // Verify stale Failed to fetch error config is automatically healed
+  const healed = resolveInitialAppsScriptConfig(
+    JSON.stringify({
+      webAppUrl:
+        'https://script.google.com/macros/s/AKfycbwdv2cp5gQ40SLV82md2QxuuVnYQKX52HOJm9qn8g4LIWjUGOnEGXRPVimSyM0C5HRd7A/exec',
+      autoSync: true,
+      connectionStatus: 'error',
+      lastMessage: 'Koneksi ke Google Apps Script gagal: Failed to fetch',
+    })
+  );
+  assert.equal(healed.connectionStatus, 'connected');
+  assert.equal(healed.lastMessage.includes('Failed to fetch'), false);
+
+  // Verify payload compaction strips oversized data URLs
+  const compacted = prepareDatabaseForCloudSync(INITIAL_DATABASE);
+  for (const rep of compacted.progress_reports) {
+    for (const att of rep.attachments) {
+      assert.equal((att.fileDataUrl || '').length <= 1500, true);
+    }
+  }
+});
+
