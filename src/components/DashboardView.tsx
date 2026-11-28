@@ -177,26 +177,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             pencairan dana otomatis per tahapan.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
           <button
             type="button"
             onClick={() => onNavigate('policy')}
-            className="px-3.5 py-2 text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+            className="px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <FileSignature className="w-3.5 h-3.5" />
+            <FileSignature className="w-3.5 h-3.5 shrink-0" />
             <span>Kebijakan Kontrak</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('progress')}
-            className="px-3.5 py-2 text-xs font-semibold bg-[#071D49] dark:bg-slate-800 text-white rounded-lg hover:bg-slate-800 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
+            className="px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold bg-[#071D49] dark:bg-slate-800 text-white rounded-lg hover:bg-slate-800 dark:hover:bg-slate-700 transition-colors flex items-center justify-center whitespace-nowrap"
           >
             Simulasi &amp; Upload Bukti
           </button>
           <button
             type="button"
             onClick={() => onNavigate('verification')}
-            className="px-4 py-2 text-xs font-semibold bg-[#1264F4] text-white rounded-lg hover:bg-blue-700 transition-colors whitespace-nowrap"
+            className="col-span-2 sm:col-span-1 px-4 py-2 text-xs font-semibold bg-[#1264F4] text-white rounded-lg hover:bg-blue-700 transition-colors flex items-center justify-center whitespace-nowrap"
           >
             Verifikasi Pekerjaan ({stats.pendingVerificationsCount})
           </button>

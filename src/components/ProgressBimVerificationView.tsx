@@ -260,12 +260,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto min-w-0">
           <select
             aria-label="Pilih proyek untuk progres"
             value={selectedProjectId}
             onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="w-full sm:w-auto px-3 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+            className="w-full sm:w-auto max-w-full min-w-0 truncate px-3 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
           >
             {db.projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -279,8 +279,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             onClick={() => openReportFormForMilestone(stage3Milestone?.id)}
             className="w-full sm:w-auto px-4 py-2 bg-[#1264F4] hover:bg-blue-700 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm"
           >
-            <Upload className="w-4 h-4" />
-            <span>Upload Bukti Digital Kontraktor</span>
+            <Upload className="w-4 h-4 shrink-0" />
+            <span className="truncate">Upload Bukti Digital Kontraktor</span>
           </button>
         </div>
       </div>
@@ -667,7 +667,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                       File Bukti Digital Terlampir ({rep.attachments.length} File):
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       {rep.attachments.map((att) => (
                         <button
                           key={att.id}
@@ -678,16 +678,20 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                               fileDataUrl: att.fileDataUrl || SAMPLE_EVIDENCE_STAGE3_SVG,
                             })
                           }
-                          className="px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-2 transition-colors shadow-2xs"
+                          className="max-w-full min-w-0 px-2.5 sm:px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5 sm:gap-2 transition-colors shadow-2xs"
                         >
                           {att.fileType === 'Foto Dokumentasi' ? (
                             <Camera className="w-3.5 h-3.5 text-[#1264F4] shrink-0" />
                           ) : (
                             <FileText className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                           )}
-                          <span className="font-mono truncate max-w-[200px]">{att.fileName}</span>
-                          <span className="text-[10px] text-slate-400">({att.fileSize})</span>
-                          <span className="text-[10px] font-bold text-[#1264F4] dark:text-blue-400 underline ml-1">
+                          <span className="font-mono truncate max-w-[125px] sm:max-w-[200px]">
+                            {att.fileName}
+                          </span>
+                          <span className="text-[10px] text-slate-400 shrink-0">
+                            ({att.fileSize})
+                          </span>
+                          <span className="text-[10px] font-bold text-[#1264F4] dark:text-blue-400 underline ml-0.5 shrink-0">
                             Lihat Bukti
                           </span>
                         </button>

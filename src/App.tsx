@@ -1135,7 +1135,7 @@ export default function App() {
   ).slice(0, 5);
 
   return (
-    <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors overflow-x-hidden">
       {loadingOverlay.visible && (
         <SmartBuildLoadingOverlay
           title={loadingOverlay.message}
@@ -1332,50 +1332,60 @@ export default function App() {
       {/* Main Content Workspace */}
       <div className="flex-1 flex flex-col min-w-0 pb-16 lg:pb-0">
         {/* Top Bar Contract for SaaS Dashboard */}
-        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print transition-colors">
+        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-4 sticky top-0 z-30 no-print transition-colors">
           {/* Left Zone: Mobile Menu Trigger + Breadcrumb Trail */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden p-1.5 sm:p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               aria-label="Buka menu navigasi"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="lg:hidden shrink-0">
-              <SmartBuildLogo className="w-6 h-6" />
+              <SmartBuildLogo className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+            <div className="text-xs text-slate-500 dark:text-slate-400 truncate min-w-0">
               <span className="font-semibold text-[#071D49] dark:text-white hidden sm:inline">SmartBuild</span>
               <span aria-hidden="true" className="hidden sm:inline"> / </span>
-              <span className="font-semibold text-slate-900 dark:text-white">{currentMenuMeta.label}</span>
+              <span className="font-bold sm:font-semibold text-slate-900 dark:text-white truncate">
+                {currentMenuMeta.shortLabel && currentMenuMeta.label.length > 14 ? (
+                  <>
+                    <span className="sm:hidden">{currentMenuMeta.shortLabel}</span>
+                    <span className="hidden sm:inline">{currentMenuMeta.label}</span>
+                  </>
+                ) : (
+                  currentMenuMeta.label
+                )}
+              </span>
             </div>
           </div>
 
           {/* Right Zone: Instant Cross-Device Sync (HP & PC), Dark Mode Toggle, Notifications & Logout */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {/* Tombol Semua Data di HP & Komputer Langsung Otomatis Sinkron */}
             <button
               type="button"
               onClick={() => void handleInstantCrossDeviceSync()}
-              className="px-2.5 sm:px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              aria-label="Sinkron Otomatis HP & PC"
+              className="px-2 sm:px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-[11px] sm:text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer shrink-0"
               title="Semua data di HP dan di Komputer langsung otomatis sinkron"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${
+                className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 ${
                   isSyncingDevices ? 'animate-spin' : ''
                 }`}
               />
               <span className="hidden md:inline">Sinkron Otomatis HP &amp; PC</span>
-              <span className="md:hidden">Sinkron HP/PC</span>
+              <span className="md:hidden">Sinkron</span>
             </button>
 
             {/* Dark / Light Mode Toggle */}
             <button
               type="button"
               onClick={() => setIsDarkMode((d) => !d)}
-              className="px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="p-1.5 sm:px-3 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               aria-label={isDarkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Malam'}
               title={isDarkMode ? 'Mode Terang (Light)' : 'Mode Malam (Dark)'}
             >
@@ -1396,16 +1406,16 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowNotifPanel(!showNotifPanel)}
-                className="px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
+                className="px-2 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0"
                 aria-label="Panel Notifikasi"
               >
-                <Bell className="w-3.5 h-3.5 text-[#1264F4]" />
+                <Bell className="w-3.5 h-3.5 text-[#1264F4] shrink-0" />
                 <span className="hidden sm:inline">Notifikasi</span>
                 <span>({unreadNotifCount})</span>
               </button>
 
               {showNotifPanel && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-4 z-50 space-y-2.5 text-xs">
+                <div className="fixed sm:absolute right-3 sm:right-0 top-14 sm:top-auto sm:mt-2 w-80 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-4 z-50 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
                     <span className="font-bold text-[#071D49] dark:text-white">Notifikasi Sistem</span>
                     <button
@@ -1439,9 +1449,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setCurrentUser(null)}
-              className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#071D49] dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+              aria-label="Halaman Login"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#071D49] dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0"
             >
-              Halaman Login
+              <span className="hidden sm:inline">Halaman Login</span>
+              <span className="sm:hidden">Login</span>
             </button>
           </div>
         </header>

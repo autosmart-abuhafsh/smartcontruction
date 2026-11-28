@@ -96,30 +96,30 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0">
+        <div className="grid grid-cols-1 sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 w-full md:w-auto">
           <button
             type="button"
             onClick={() => setActiveTab('payments')}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+            className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
               activeTab === 'payments'
                 ? 'bg-white dark:bg-slate-900 text-[#071D49] dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>Jadwal &amp; Eksekusi Pembayaran</span>
+            <Wallet className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Jadwal &amp; Eksekusi Pembayaran</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('smart_contract')}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+            className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
               activeTab === 'smart_contract'
                 ? 'bg-white dark:bg-slate-900 text-[#071D49] dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <Cpu className="w-3.5 h-3.5" />
-            <span>Konfigurasi Smart Contract</span>
+            <Cpu className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Konfigurasi Smart Contract</span>
           </button>
         </div>
       </div>
@@ -190,7 +190,7 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
               aria-label="Filter proyek pembayaran"
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="px-3 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+              className="w-full sm:w-auto max-w-full min-w-0 truncate px-3 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
             >
               <option value="ALL">Semua Proyek ({db.payment_schedules.length} Termin)</option>
               {db.projects.map((p) => (
@@ -781,8 +781,8 @@ export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) =
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 no-print shrink-0">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2 no-print shrink-0 w-full lg:w-auto min-w-0">
+          <div className="relative w-full sm:w-auto">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
@@ -797,7 +797,7 @@ export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) =
             aria-label="Filter proyek transaksi"
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-medium"
+            className="w-full sm:w-auto max-w-full min-w-0 truncate px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-medium"
           >
             <option value="ALL">Semua Proyek</option>
             <option value="Pembangunan Gedung Aula">Pembangunan Gedung Aula</option>
@@ -808,22 +808,24 @@ export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) =
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>PDF</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportExcelCsv}
-            className="px-3 py-2 rounded-xl bg-[#071D49] hover:bg-slate-800 text-xs font-semibold text-white flex items-center gap-1.5"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>CSV</span>
-          </button>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="flex-1 sm:flex-initial justify-center px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportExcelCsv}
+              className="flex-1 sm:flex-initial justify-center px-3 py-2 rounded-xl bg-[#071D49] hover:bg-slate-800 text-xs font-semibold text-white flex items-center gap-1.5"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+              <span>CSV</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1048,198 +1050,359 @@ export const ReportsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) => {
         </h2>
 
         {reportType === 'proyek' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pr-3">Kode &amp; Nama Proyek</th>
-                <th className="py-2.5 px-3">Pengguna Jasa</th>
-                <th className="py-2.5 px-3">Kontraktor</th>
-                <th className="py-2.5 px-3 text-right">Nilai Kontrak</th>
-                <th className="py-2.5 px-3 text-right">Progres</th>
-                <th className="py-2.5 pl-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <>
+            <div className="md:hidden space-y-3">
               {db.projects
                 .filter((p) => selectedProjectId === 'ALL' || p.id === selectedProjectId)
                 .map((p) => (
-                  <tr key={p.id}>
-                    <td className="py-3 pr-3 font-semibold text-slate-900 dark:text-white">
-                      {p.code} — {p.name}
-                    </td>
-                    <td className="py-3 px-3">{p.clientName}</td>
-                    <td className="py-3 px-3">{p.contractorName}</td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums">
-                      {formatRupiah(p.contractValue)}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono font-bold text-[#1264F4] dark:text-blue-400 tabular-nums">
-                      {p.overallProgress}%
-                    </td>
-                    <td className="py-3 pl-3 font-semibold">{p.status}</td>
-                  </tr>
+                  <div
+                    key={p.id}
+                    className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {p.code} — {p.name}
+                      </div>
+                      <span className="font-mono font-bold text-[#1264F4] dark:text-blue-400 shrink-0">
+                        {p.overallProgress}%
+                      </span>
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-300">
+                      Owner: <span className="font-semibold">{p.clientName}</span>
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-300">
+                      Kontraktor: <span className="font-semibold">{p.contractorName}</span>
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        {formatRupiah(p.contractValue)}
+                      </span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        {p.status}
+                      </span>
+                    </div>
+                  </div>
                 ))}
-            </tbody>
-          </table>
+            </div>
+            <table className="hidden md:table w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pr-3">Kode &amp; Nama Proyek</th>
+                  <th className="py-2.5 px-3">Pengguna Jasa</th>
+                  <th className="py-2.5 px-3">Kontraktor</th>
+                  <th className="py-2.5 px-3 text-right">Nilai Kontrak</th>
+                  <th className="py-2.5 px-3 text-right">Progres</th>
+                  <th className="py-2.5 pl-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {db.projects
+                  .filter((p) => selectedProjectId === 'ALL' || p.id === selectedProjectId)
+                  .map((p) => (
+                    <tr key={p.id}>
+                      <td className="py-3 pr-3 font-semibold text-slate-900 dark:text-white">
+                        {p.code} — {p.name}
+                      </td>
+                      <td className="py-3 px-3">{p.clientName}</td>
+                      <td className="py-3 px-3">{p.contractorName}</td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {formatRupiah(p.contractValue)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-[#1264F4] dark:text-blue-400 tabular-nums">
+                        {p.overallProgress}%
+                      </td>
+                      <td className="py-3 pl-3 font-semibold">{p.status}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </>
         )}
 
         {reportType === 'progres' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pr-3">Proyek</th>
-                <th className="py-2.5 px-3">Tahapan</th>
-                <th className="py-2.5 px-3 text-right">Bobot</th>
-                <th className="py-2.5 px-3 text-right">Realisasi</th>
-                <th className="py-2.5 pl-3">Status Tahapan</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <>
+            <div className="md:hidden space-y-2.5">
               {db.contract_milestones
                 .filter((m) => selectedProjectId === 'ALL' || m.projectId === selectedProjectId)
                 .map((m) => (
-                  <tr key={m.id}>
-                    <td className="py-3 pr-3 font-semibold">
+                  <div
+                    key={m.id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1 text-xs"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                       {db.projects.find((p) => p.id === m.projectId)?.name}
-                    </td>
-                    <td className="py-3 px-3">
+                    </div>
+                    <div className="font-bold text-slate-900 dark:text-white">
                       Tahap {m.order}: {m.name}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums">
-                      {m.weightPercentage}%
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono font-bold text-[#1264F4] dark:text-blue-400 tabular-nums">
-                      {m.realizedProgress}%
-                    </td>
-                    <td className="py-3 pl-3 font-semibold">{m.status}</td>
-                  </tr>
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="font-mono text-slate-600 dark:text-slate-300">
+                        Bobot: {m.weightPercentage}% · Realisasi:{' '}
+                        <strong className="text-[#1264F4] dark:text-blue-400">
+                          {m.realizedProgress}%
+                        </strong>
+                      </span>
+                      <span className="font-semibold">{m.status}</span>
+                    </div>
+                  </div>
                 ))}
-            </tbody>
-          </table>
+            </div>
+            <table className="hidden md:table w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pr-3">Proyek</th>
+                  <th className="py-2.5 px-3">Tahapan</th>
+                  <th className="py-2.5 px-3 text-right">Bobot</th>
+                  <th className="py-2.5 px-3 text-right">Realisasi</th>
+                  <th className="py-2.5 pl-3">Status Tahapan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {db.contract_milestones
+                  .filter((m) => selectedProjectId === 'ALL' || m.projectId === selectedProjectId)
+                  .map((m) => (
+                    <tr key={m.id}>
+                      <td className="py-3 pr-3 font-semibold">
+                        {db.projects.find((p) => p.id === m.projectId)?.name}
+                      </td>
+                      <td className="py-3 px-3">
+                        Tahap {m.order}: {m.name}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {m.weightPercentage}%
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-[#1264F4] dark:text-blue-400 tabular-nums">
+                        {m.realizedProgress}%
+                      </td>
+                      <td className="py-3 pl-3 font-semibold">{m.status}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </>
         )}
 
         {reportType === 'kontrak' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pr-3">Nomor Kontrak</th>
-                <th className="py-2.5 px-3">Nama Proyek</th>
-                <th className="py-2.5 px-3 text-right">Nilai Total</th>
-                <th className="py-2.5 px-3">Persetujuan Pihak</th>
-                <th className="py-2.5 pl-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <>
+            <div className="md:hidden space-y-2.5">
               {db.contracts
                 .filter((c) => selectedProjectId === 'ALL' || c.projectId === selectedProjectId)
                 .map((c) => (
-                  <tr key={c.id}>
-                    <td className="py-3 pr-3 font-mono font-semibold">{c.contractNumber}</td>
-                    <td className="py-3 px-3 font-semibold">{c.projectName}</td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums">
-                      {formatRupiah(c.totalValue)}
-                    </td>
-                    <td className="py-3 px-3">
+                  <div
+                    key={c.id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1 text-xs"
+                  >
+                    <div className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {c.contractNumber}
+                    </div>
+                    <div className="font-bold text-slate-900 dark:text-white">{c.projectName}</div>
+                    <div className="text-slate-600 dark:text-slate-300">
                       Owner: {c.clientApproved ? 'Ya' : 'Belum'} · Kontraktor:{' '}
                       {c.contractorApproved ? 'Ya' : 'Belum'}
-                    </td>
-                    <td className="py-3 pl-3 font-semibold">{c.status}</td>
-                  </tr>
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="font-mono font-bold">{formatRupiah(c.totalValue)}</span>
+                      <span className="font-semibold">{c.status}</span>
+                    </div>
+                  </div>
                 ))}
-            </tbody>
-          </table>
+            </div>
+            <table className="hidden md:table w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pr-3">Nomor Kontrak</th>
+                  <th className="py-2.5 px-3">Nama Proyek</th>
+                  <th className="py-2.5 px-3 text-right">Nilai Total</th>
+                  <th className="py-2.5 px-3">Persetujuan Pihak</th>
+                  <th className="py-2.5 pl-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {db.contracts
+                  .filter((c) => selectedProjectId === 'ALL' || c.projectId === selectedProjectId)
+                  .map((c) => (
+                    <tr key={c.id}>
+                      <td className="py-3 pr-3 font-mono font-semibold">{c.contractNumber}</td>
+                      <td className="py-3 px-3 font-semibold">{c.projectName}</td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {formatRupiah(c.totalValue)}
+                      </td>
+                      <td className="py-3 px-3">
+                        Owner: {c.clientApproved ? 'Ya' : 'Belum'} · Kontraktor:{' '}
+                        {c.contractorApproved ? 'Ya' : 'Belum'}
+                      </td>
+                      <td className="py-3 pl-3 font-semibold">{c.status}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </>
         )}
 
         {reportType === 'pembayaran' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pr-3">Proyek</th>
-                <th className="py-2.5 px-3">Termin Tahapan</th>
-                <th className="py-2.5 px-3 text-right">Persentase</th>
-                <th className="py-2.5 px-3 text-right">Nominal</th>
-                <th className="py-2.5 pl-3">Status Pembayaran</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <>
+            <div className="md:hidden space-y-2.5">
               {db.payment_schedules
                 .filter((s) => selectedProjectId === 'ALL' || s.projectId === selectedProjectId)
                 .map((s) => (
-                  <tr key={s.id}>
-                    <td className="py-3 pr-3 font-semibold">{s.projectName}</td>
-                    <td className="py-3 px-3">{s.milestoneName}</td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums">
-                      {s.percentage}%
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono font-bold tabular-nums">
-                      {formatRupiah(s.nominal)}
-                    </td>
-                    <td className="py-3 pl-3 font-semibold">{s.status}</td>
-                  </tr>
+                  <div
+                    key={s.id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1 text-xs"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {s.projectName} ({s.percentage}%)
+                    </div>
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {s.milestoneName}
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="font-mono font-bold">{formatRupiah(s.nominal)}</span>
+                      <span className="font-semibold">{s.status}</span>
+                    </div>
+                  </div>
                 ))}
-            </tbody>
-          </table>
+            </div>
+            <table className="hidden md:table w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pr-3">Proyek</th>
+                  <th className="py-2.5 px-3">Termin Tahapan</th>
+                  <th className="py-2.5 px-3 text-right">Persentase</th>
+                  <th className="py-2.5 px-3 text-right">Nominal</th>
+                  <th className="py-2.5 pl-3">Status Pembayaran</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {db.payment_schedules
+                  .filter((s) => selectedProjectId === 'ALL' || s.projectId === selectedProjectId)
+                  .map((s) => (
+                    <tr key={s.id}>
+                      <td className="py-3 pr-3 font-semibold">{s.projectName}</td>
+                      <td className="py-3 px-3">{s.milestoneName}</td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums">
+                        {s.percentage}%
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold tabular-nums">
+                        {formatRupiah(s.nominal)}
+                      </td>
+                      <td className="py-3 pl-3 font-semibold">{s.status}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </>
         )}
 
         {reportType === 'transaksi' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pr-3">ID Transaksi</th>
-                <th className="py-2.5 px-3">Tanggal</th>
-                <th className="py-2.5 px-3">Proyek &amp; Termin</th>
-                <th className="py-2.5 px-3 text-right">Nominal</th>
-                <th className="py-2.5 pl-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <>
+            <div className="md:hidden space-y-2.5">
               {db.transactions
                 .filter((t) => selectedProjectId === 'ALL' || t.projectId === selectedProjectId)
                 .map((t) => (
-                  <tr key={t.id}>
-                    <td className="py-3 pr-3 font-mono font-bold">{t.id}</td>
-                    <td className="py-3 px-3">{formatDateID(t.date)}</td>
-                    <td className="py-3 px-3">
+                  <div
+                    key={t.id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-bold">{t.id}</span>
+                      <span className="text-[11px] text-slate-500">{formatDateID(t.date)}</span>
+                    </div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
                       {t.projectName} — {t.milestoneName}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono font-bold tabular-nums">
-                      {formatRupiah(t.nominal)}
-                    </td>
-                    <td className="py-3 pl-3 font-bold text-[#10B981]">{t.status}</td>
-                  </tr>
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="font-mono font-bold">{formatRupiah(t.nominal)}</span>
+                      <span className="font-bold text-[#10B981]">{t.status}</span>
+                    </div>
+                  </div>
                 ))}
-            </tbody>
-          </table>
+            </div>
+            <table className="hidden md:table w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pr-3">ID Transaksi</th>
+                  <th className="py-2.5 px-3">Tanggal</th>
+                  <th className="py-2.5 px-3">Proyek &amp; Termin</th>
+                  <th className="py-2.5 px-3 text-right">Nominal</th>
+                  <th className="py-2.5 pl-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {db.transactions
+                  .filter((t) => selectedProjectId === 'ALL' || t.projectId === selectedProjectId)
+                  .map((t) => (
+                    <tr key={t.id}>
+                      <td className="py-3 pr-3 font-mono font-bold">{t.id}</td>
+                      <td className="py-3 px-3">{formatDateID(t.date)}</td>
+                      <td className="py-3 px-3">
+                        {t.projectName} — {t.milestoneName}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold tabular-nums">
+                        {formatRupiah(t.nominal)}
+                      </td>
+                      <td className="py-3 pl-3 font-bold text-[#10B981]">{t.status}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </>
         )}
 
         {reportType === 'verifikasi' && (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 pr-3">ID Verifikasi</th>
-                <th className="py-2.5 px-3">Proyek &amp; Tahapan</th>
-                <th className="py-2.5 px-3">Verifikator</th>
-                <th className="py-2.5 px-3 text-right">Disetujui</th>
-                <th className="py-2.5 pl-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <>
+            <div className="md:hidden space-y-2.5">
               {db.verifications
                 .filter((v) => selectedProjectId === 'ALL' || v.projectId === selectedProjectId)
                 .map((v) => (
-                  <tr key={v.id}>
-                    <td className="py-3 pr-3 font-mono">{v.id}</td>
-                    <td className="py-3 px-3 font-semibold">
+                  <div
+                    key={v.id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] text-slate-500">{v.id}</span>
+                      <span className="font-mono font-bold text-[#1264F4]">
+                        {v.approvedPercentage}%
+                      </span>
+                    </div>
+                    <div className="font-bold text-slate-900 dark:text-white">
                       {v.projectName} — {v.milestoneName}
-                    </td>
-                    <td className="py-3 px-3">{v.verifierName}</td>
-                    <td className="py-3 px-3 text-right font-mono font-bold tabular-nums">
-                      {v.approvedPercentage}%
-                    </td>
-                    <td className="py-3 pl-3 font-semibold">{v.status}</td>
-                  </tr>
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-slate-600 dark:text-slate-300">{v.verifierName}</span>
+                      <span className="font-semibold">{v.status}</span>
+                    </div>
+                  </div>
                 ))}
-            </tbody>
-          </table>
+            </div>
+            <table className="hidden md:table w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pr-3">ID Verifikasi</th>
+                  <th className="py-2.5 px-3">Proyek &amp; Tahapan</th>
+                  <th className="py-2.5 px-3">Verifikator</th>
+                  <th className="py-2.5 px-3 text-right">Disetujui</th>
+                  <th className="py-2.5 pl-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {db.verifications
+                  .filter((v) => selectedProjectId === 'ALL' || v.projectId === selectedProjectId)
+                  .map((v) => (
+                    <tr key={v.id}>
+                      <td className="py-3 pr-3 font-mono">{v.id}</td>
+                      <td className="py-3 px-3 font-semibold">
+                        {v.projectName} — {v.milestoneName}
+                      </td>
+                      <td className="py-3 px-3">{v.verifierName}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold tabular-nums">
+                        {v.approvedPercentage}%
+                      </td>
+                      <td className="py-3 pl-3 font-semibold">{v.status}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </>
         )}
       </div>
     </div>
