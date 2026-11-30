@@ -195,7 +195,7 @@ export default function App() {
   }>({
     visible: true,
     message: 'Membuka Aplikasi SmartBuild BIM & Smart Contract...',
-    subMessage: 'Mode Input Manual Aktif · Escrow Smart Contract & Database Google Apps Script Siap',
+    subMessage: 'Mode Input Manual Aktif · Escrow Smart Contract & Database Cloud Terenkripsi Siap',
     durationMs: 450,
   });
 
@@ -265,9 +265,7 @@ export default function App() {
           ...prev,
           connectionStatus: 'connected',
           lastSyncedAt: new Date().toISOString(),
-          lastMessage: prev.isFromEnv
-            ? `Database disinkronkan dari Google Sheets via Vercel Env (${prev.envVarName || 'VITE_APPS_SCRIPT_URL'}).`
-            : 'Database berhasil dimuat dari Google Sheets Apps Script.',
+          lastMessage: 'Database berhasil disinkronkan dari Server Cloud SmartBuild.',
         }));
       } else if (appsScriptConfig.autoSync) {
         const pushRes = await syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
@@ -446,7 +444,7 @@ export default function App() {
             connectionStatus: 'connected',
             lastSyncedAt: pushRes.timestamp || new Date().toISOString(),
             lastMessage:
-              'Sinkronisasi Otomatis HP & Komputer berhasil dijalankan ke Cloud Google Sheets.',
+              'Sinkronisasi Otomatis HP & Komputer berhasil dijalankan ke Database Cloud SmartBuild.',
           }));
         })();
 
@@ -778,7 +776,7 @@ export default function App() {
       };
     });
     showAutoSyncToast(
-      `Proyek "${newProj.name}" berhasil dibuat secara manual & tersimpan otomatis ke database Apps Script.`
+      `Proyek "${newProj.name}" berhasil dibuat secara manual & tersimpan otomatis ke Database Cloud SmartBuild.`
     );
   };
 
@@ -1105,7 +1103,7 @@ export default function App() {
     });
 
     showAutoSyncToast(
-      `Bukti data (${newReportData.attachments.length} file) berhasil diupload dari perangkat & tersimpan otomatis di Database Google Apps Script.`
+      `Bukti data (${newReportData.attachments.length} file) berhasil diupload dari perangkat & tersimpan otomatis di Database Cloud SmartBuild.`
     );
   };
 

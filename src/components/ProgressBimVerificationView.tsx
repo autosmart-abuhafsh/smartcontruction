@@ -257,7 +257,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     });
     setShowReportModal(false);
     setFeedback(
-      `BERHASIL DIUPLOAD & DISIMPAN KE DATABASE (APPS SCRIPT): ${uploadedAttachments.length} file bukti digital (${uploadedAttachments
+      `BERHASIL DIUPLOAD & DISIMPAN KE DATABASE CLOUD: ${uploadedAttachments.length} file bukti digital (${uploadedAttachments
         .map((a) => a.fileName)
         .join(', ')}) untuk tahapan "${effectiveMilestoneName}" (${submittedPercentage}%) telah tersimpan otomatis!`
     );
@@ -1005,7 +1005,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                       Pilih file foto atau dokumen langsung dari HP atau Komputer Anda (otomatis
-                      dikompresi &amp; disimpan ke database Google Apps Script).
+                      dikompresi &amp; disimpan ke Database Cloud SmartBuild).
                     </p>
                   </div>
 
@@ -1033,7 +1033,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                       <span>File Siap Dikirim ({uploadedAttachments.length} File):</span>
                       <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                        ✓ Siap Disimpan ke Apps Script
+                        ✓ Siap Disimpan ke Database Cloud
                       </span>
                     </div>
                     <div className="space-y-1.5">

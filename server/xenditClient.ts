@@ -136,7 +136,7 @@ export async function createXenditInvoice(
       code: 'XENDIT_NOT_CONFIGURED',
       httpStatus: 503,
       error:
-        'XENDIT_SECRET_KEY belum diisi pada environment variables server / Vercel. Salin Secret Key Mode Tes (xnd_development_...) dari Xendit Dashboard -> Settings -> API Keys.',
+        'XENDIT_SECRET_KEY belum diisi pada Server Environment. Salin Secret Key Mode Tes (xnd_development_...) dari Xendit Dashboard -> Settings -> API Keys.',
     };
   }
 

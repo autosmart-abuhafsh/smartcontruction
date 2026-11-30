@@ -194,7 +194,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
             Input data proyek &amp; kontrak secara manual, setorkan dana metode Escrow (Akun Citra),
-            dan upload bukti data dari HP/Komputer yang langsung tersimpan otomatis ke Google Apps Script.
+            dan upload bukti data dari HP/Komputer yang langsung tersimpan otomatis ke Database Cloud SmartBuild.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">

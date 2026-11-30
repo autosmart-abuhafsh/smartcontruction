@@ -147,7 +147,7 @@ export async function executeContractorPayout(
       adminFee: 0,
       transferFee: 0,
       error:
-        'Layanan Payout otomatis belum aktif. Untuk simulasi nyata hari ini, pasang XENDIT_SECRET_KEY Mode Tes (xnd_development_...) di server/Vercel, atau aktifkan Midtrans Iris resmi.',
+        'Layanan Payout otomatis belum aktif. Untuk simulasi nyata hari ini, pasang XENDIT_SECRET_KEY Mode Tes (xnd_development_...) di Server Environment, atau aktifkan Midtrans Iris resmi.',
     };
   }
 

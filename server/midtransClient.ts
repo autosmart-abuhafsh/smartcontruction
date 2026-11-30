@@ -140,7 +140,7 @@ export async function createMidtransSnapTransaction(
       code: 'MIDTRANS_NOT_CONFIGURED',
       httpStatus: 503,
       error:
-        'Kredensial Midtrans backend (MIDTRANS_SERVER_KEY & MIDTRANS_CLIENT_KEY) belum dikonfigurasi pada environment variables server / Vercel.',
+        'Kredensial Midtrans backend (MIDTRANS_SERVER_KEY & MIDTRANS_CLIENT_KEY) belum dikonfigurasi pada Server Environment.',
     };
   }
 

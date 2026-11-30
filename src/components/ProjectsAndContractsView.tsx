@@ -185,7 +185,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         status,
       });
       setFeedbackMessage(
-        `Proyek "${name.trim()}" berhasil diperbarui & disimpan ke database Apps Script.`
+        `Proyek "${name.trim()}" berhasil diperbarui & disimpan ke Database Cloud SmartBuild.`
       );
     } else {
       onAddProject({
@@ -230,7 +230,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         isDemo: false,
       });
       setFeedbackMessage(
-        `Proyek baru "${name.trim()}" beserta Kontrak Digital, 4 Tahapan, & Brankas Escrow berhasil dibuat dan tersimpan otomatis di database Apps Script.`
+        `Proyek baru "${name.trim()}" beserta Kontrak Digital, 4 Tahapan, & Brankas Escrow berhasil dibuat dan tersimpan otomatis di Database Cloud SmartBuild.`
       );
     }
     setShowFormModal(false);
@@ -793,7 +793,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     />
                     {docDataUrl && (
                       <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                        ✓ File dokumen berhasil dimuat ({docSize}) &amp; siap disimpan ke Apps Script
+                        ✓ File dokumen berhasil dimuat ({docSize}) &amp; siap disimpan ke Database Cloud
                       </div>
                     )}
                   </div>
@@ -829,7 +829,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     />
                     {photoDataUrl && (
                       <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                        ✓ Foto berhasil dimuat &amp; siap disimpan ke Apps Script
+                        ✓ Foto berhasil dimuat &amp; siap disimpan ke Database Cloud
                       </div>
                     )}
                   </div>

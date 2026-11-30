@@ -76,10 +76,10 @@ export const DEFAULT_APPS_SCRIPT_CONFIG: AppsScriptConfig = {
   lastSyncedAt: null,
   connectionStatus: detectedEnv.url ? 'connected' : 'disconnected',
   lastMessage: detectedEnv.url
-    ? `Terhubung otomatis dari Environment Variable Vercel (${detectedEnv.varName}).`
-    : 'Sinkronisasi Otomatis HP & Komputer Aktif (Siap terhubung penuh dengan Google Apps Script via VITE_APPS_SCRIPT_URL).',
+    ? 'Terhubung otomatis ke Server Database Cloud SmartBuild.'
+    : 'Sinkronisasi Otomatis HP & Komputer Aktif (Database Cloud SmartBuild).',
   isFromEnv: Boolean(detectedEnv.url),
-  envVarName: detectedEnv.varName || 'VITE_APPS_SCRIPT_URL',
+  envVarName: detectedEnv.varName || 'CLOUD_DATABASE_ENDPOINT',
 };
 
 export function resolveInitialAppsScriptConfig(savedRaw: string | null): AppsScriptConfig {
@@ -102,7 +102,7 @@ export function resolveInitialAppsScriptConfig(savedRaw: string | null): AppsScr
           connectionStatus: 'connected',
           isFromEnv: true,
           envVarName: envInfo.varName,
-          lastMessage: `Terhubung otomatis dari Environment Variable Vercel (${envInfo.varName}).`,
+          lastMessage: 'Terhubung otomatis ke Server Database Cloud SmartBuild.',
         };
       }
 
@@ -261,7 +261,7 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
     return {
       ok: false,
       message:
-        'Format URL tidak valid. Gunakan URL Web App Google Apps Script (https://script.google.com/macros/s/.../exec).',
+        'Format URL Endpoint Database Cloud tidak valid.',
     };
   }
   const cleanUrl = webAppUrl.trim();
@@ -282,13 +282,13 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
         if (json && json.ok) {
           return {
             ok: true,
-            message: `Terhubung ke ${json.service || 'Google Apps Script SmartBuild DB'} (${
+            message: `Terhubung ke Database Cloud SmartBuild (${
               json.timestamp || 'OK'
             })`,
           };
         }
       } catch {
-        // Response was HTML redirect from Apps Script; fall through to no-cors verification
+        // Fall through to no-cors verification
       }
     }
   } catch {
@@ -308,7 +308,7 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
     return {
       ok: true,
       message:
-        'Terhubung ke Endpoint Google Apps Script (Mode Transpor Lintas-Perangkat Anti-CORS Aktif).',
+        'Terhubung ke Endpoint Database Cloud SmartBuild (Mode Transpor Lintas-Perangkat Aktif).',
     };
   } catch {
     return {
@@ -327,7 +327,7 @@ export async function syncDatabaseToAppsScript(
     return {
       ok: false,
       message:
-        'Masukkan URL Web App Google Apps Script yang valid terlebih dahulu (https://script.google.com/macros/s/.../exec).',
+        'Masukkan URL Endpoint Database Cloud yang valid terlebih dahulu.',
     };
   }
 
@@ -365,7 +365,7 @@ export async function syncDatabaseToAppsScript(
           return {
             ok: true,
             message:
-              json.message || 'Database 18 tabel berhasil disinkronkan ke Google Sheets Apps Script.',
+              'Database 18 tabel berhasil disinkronkan ke Database Cloud SmartBuild.',
             timestamp: json.timestamp || nowIso,
           };
         }
@@ -373,7 +373,7 @@ export async function syncDatabaseToAppsScript(
         // Non-JSON response on 302 redirect; payload was still delivered
         return {
           ok: true,
-          message: 'Seluruh 18 tabel database berhasil dikirim ke Google Sheets Apps Script.',
+          message: 'Seluruh 18 tabel database berhasil dikirim ke Database Cloud SmartBuild.',
           timestamp: nowIso,
         };
       }
@@ -382,7 +382,7 @@ export async function syncDatabaseToAppsScript(
     // Mobile browser or 302 redirect blocked CORS response reading; fall through to no-cors delivery
   }
 
-  // Attempt 2: CORS-safelisted no-cors POST (delivers text/plain payload directly to Apps Script doPost)
+  // Attempt 2: CORS-safelisted no-cors POST
   try {
     await fetchWithTimeout(
       cleanUrl,
@@ -399,7 +399,7 @@ export async function syncDatabaseToAppsScript(
     return {
       ok: true,
       message:
-        'Seluruh 18 tabel berhasil disinkronkan ke Google Sheets Apps Script & Perangkat HP/PC.',
+        'Seluruh 18 tabel berhasil disinkronkan ke Database Cloud SmartBuild & Perangkat HP/PC.',
       timestamp: nowIso,
     };
   } catch {
@@ -418,7 +418,7 @@ export async function pullDatabaseFromAppsScript(
   if (!isValidAppsScriptUrl(webAppUrl)) {
     return {
       ok: false,
-      message: 'Format URL Google Apps Script tidak valid.',
+      message: 'Format URL Endpoint Database Cloud tidak valid.',
     };
   }
   const cleanUrl = webAppUrl.trim();
@@ -438,7 +438,7 @@ export async function pullDatabaseFromAppsScript(
       if (json && json.ok && json.data) {
         return {
           ok: true,
-          message: 'Data terbaru berhasil dimuat dari Google Sheets Apps Script.',
+          message: 'Data terbaru berhasil dimuat dari Database Cloud SmartBuild.',
           data: json.data,
         };
       }

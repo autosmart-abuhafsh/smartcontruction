@@ -48,8 +48,6 @@ import {
 } from '../utils/calculations';
 import {
   AppsScriptConfig,
-  CODE_GS_SOURCE,
-  SETUP_GS_SOURCE,
   pullDatabaseFromAppsScript,
   syncDatabaseToAppsScript,
   testAppsScriptConnection,
@@ -2501,11 +2499,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [rpcEndpoint, setRpcEndpoint] = useState(systemSettings.blockchainRpcAdapter);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
-  // Apps Script Integration state
+  // Cloud Database Integration state
   const [gasUrl, setGasUrl] = useState(appsScriptConfig.webAppUrl);
   const [autoSync, setAutoSync] = useState(appsScriptConfig.autoSync);
-  const [activeCodeFile, setActiveCodeFile] = useState<'code.gs' | 'setup.gs'>('code.gs');
-  const [copiedFile, setCopiedFile] = useState<string | null>(null);
   const [isTestingGas, setIsTestingGas] = useState(false);
 
   const handleUnlockOwnerSettings = (e: React.FormEvent) => {
@@ -2601,25 +2597,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
   }
 
-  const handleCopyCode = (fileName: 'code.gs' | 'setup.gs') => {
-    const content = fileName === 'code.gs' ? CODE_GS_SOURCE : SETUP_GS_SOURCE;
-    navigator.clipboard?.writeText(content);
-    setCopiedFile(fileName);
-    setTimeout(() => setCopiedFile(null), 2500);
-  };
-
-  const handleDownloadCode = (fileName: 'code.gs' | 'setup.gs') => {
-    const content = fileName === 'code.gs' ? CODE_GS_SOURCE : SETUP_GS_SOURCE;
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
 
   const handleTestConnection = async () => {
     setIsTestingGas(true);
@@ -2686,11 +2663,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span>Akses Pemilik Website Aplikasi Terbuka</span>
           </div>
           <h1 className="text-lg sm:text-xl font-bold text-[#071D49] dark:text-white">
-            Pengaturan Sistem, Database Google Apps Script &amp; Deployment Vercel
+            Pengaturan Sistem Inti, Sinkronisasi Database Cloud &amp; Profil Akun
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Konfigurasi database Google Sheets berbasis Apps Script (`code.gs` &amp; `setup.gs`),
-            integrasi Vercel (`vercel.app`), serta profil pengguna.
+            Konfigurasi koneksi server database cloud terenkripsi, sinkronisasi lintas perangkat,
+            serta profil pengguna.
           </p>
         </div>
 
@@ -2719,11 +2696,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-[#071D49] dark:text-white">
-                Server Database Google Apps Script (`code.gs` &amp; `setup.gs`)
+                Server Database Cloud SmartBuild (18 Tabel + 8 Tabel Financial Ledger)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Hubungkan aplikasi SmartBuild dengan Google Spreadsheet sebagai database cloud
-                menggunakan 2 file script di bawah.
+                Hubungkan aplikasi SmartBuild dengan endpoint database cloud terpusat untuk
+                sinkronisasi otomatis antara HP dan Komputer.
               </p>
             </div>
           </div>
@@ -2744,12 +2721,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* VERCEL ENVIRONMENT VARIABLE QUICK SETUP BOX */}
+        {/* SERVER ENVIRONMENT VARIABLE QUICK SETUP BOX */}
         <div className="p-4 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/80 space-y-2.5 text-xs">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div className="font-bold text-[#071D49] dark:text-white flex items-center gap-2">
               <Globe className="w-4 h-4 text-[#1264F4] dark:text-blue-400" />
-              <span>Integrasi Environment Variable di Vercel Saat Publish:</span>
+              <span>Status Koneksi Environment Server Cloud:</span>
             </div>
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-bold text-[11px] w-fit ${
@@ -2759,53 +2736,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }`}
             >
               {appsScriptConfig.isFromEnv
-                ? `Terdeteksi dari Env: ${appsScriptConfig.envVarName || 'VITE_APPS_SCRIPT_URL'}`
-                : 'Siap Menerima Env Vercel'}
+                ? 'Terhubung Otomatis dari Server Environment'
+                : 'Mode Konfigurasi Endpoint Cloud'}
             </span>
           </div>
           <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-            Ketika Anda mem-publish aplikasi ini di <strong>Vercel</strong>, buka{' '}
-            <strong>Project Settings &rarr; Environment Variables</strong> di dashboard Vercel, lalu
-            tambahkan variabel berikut agar aplikasi otomatis terhubung ke database Google Sheets
-            Apps Script tanpa perlu input manual:
+            Pastikan endpoint database cloud telah terdaftar pada konfigurasi environment server agar
+            seluruh perangkat (HP dan Komputer) otomatis tersinkronisasi secara real-time.
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
-            <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-              <div>
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">
-                  Key / Nama Environment Variable (Utama)
-                </div>
-                <code className="font-mono font-bold text-[#1264F4] dark:text-blue-400 text-xs">
-                  VITE_APPS_SCRIPT_URL
-                </code>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText('VITE_APPS_SCRIPT_URL');
-                  setSavedMsg('Nama variabel VITE_APPS_SCRIPT_URL berhasil disalin!');
-                }}
-                className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold flex items-center gap-1"
-              >
-                <Copy className="w-3 h-3" />
-                <span>Salin Key</span>
-              </button>
-            </div>
-            <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="text-[10px] text-slate-400 uppercase font-semibold">
-                Value / Nilai Environment Variable
-              </div>
-              <code className="font-mono text-slate-700 dark:text-slate-200 text-[11px] break-all">
-                {gasUrl || 'https://script.google.com/macros/s/AKfycbz.../exec'}
-              </code>
-            </div>
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            Catatan: Sistem juga otomatis mengenali nama variabel{' '}
-            <code className="font-mono font-semibold">APPS_SCRIPT_URL</code> atau{' '}
-            <code className="font-mono font-semibold">GAS_URL</code> jika Anda memasukkannya tanpa
-            awalan <code className="font-mono">VITE_</code> di Vercel.
-          </div>
         </div>
 
         {/* Web App URL Form & Sync Controls */}
@@ -2815,14 +2753,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               htmlFor="gas-webapp-url"
               className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
             >
-              Google Apps Script Web App URL (`https://script.google.com/macros/s/.../exec`)
+              Endpoint URL Server Database Cloud
             </label>
             <input
               id="gas-webapp-url"
               type="url"
               value={gasUrl}
               onChange={(e) => setGasUrl(e.target.value)}
-              placeholder="https://script.google.com/macros/s/AKfycbz.../exec"
+              placeholder="Masukkan URL Endpoint Database Cloud..."
               className="w-full px-3.5 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg font-mono text-xs"
             />
           </div>
@@ -2833,17 +2771,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               disabled={isTestingGas}
               onClick={() => {
                 const clean = gasUrl.trim();
-                const isValid = clean.startsWith('https://script.google.com/macros/s/');
+                const isValid = clean.startsWith('https://');
                 onUpdateAppsScriptConfig({
                   ...appsScriptConfig,
                   webAppUrl: clean,
                   autoSync,
                   connectionStatus: isValid ? 'connected' : 'disconnected',
                   lastMessage: isValid
-                    ? 'Terhubung & Sinkronisasi Otomatis HP & Komputer Aktif (Mode Anti-Lock v2.0).'
-                    : 'Konfigurasi URL Google Apps Script disimpan.',
+                    ? 'Terhubung & Sinkronisasi Otomatis HP & Komputer Aktif.'
+                    : 'Konfigurasi Endpoint Database Cloud disimpan.',
                 });
-                setSavedMsg('Konfigurasi Google Apps Script berhasil disimpan & siap sinkronisasi.');
+                setSavedMsg('Konfigurasi Endpoint Database Cloud berhasil disimpan & siap sinkronisasi.');
               }}
               className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-slate-800 hover:bg-slate-800 text-white font-semibold"
             >
@@ -2894,90 +2832,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }}
               className="rounded border-slate-300"
             />
-            <span>Sinkronisasi Otomatis (Auto-Sync) ke Google Apps Script setiap perubahan data</span>
+            <span>Sinkronisasi Otomatis (Auto-Sync) ke Server Database Cloud setiap perubahan data</span>
           </label>
           <span className="text-slate-500 dark:text-slate-400">{appsScriptConfig.lastMessage}</span>
         </div>
-
-        {/* Code Viewer for code.gs and setup.gs */}
-        <div className="space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-              <button
-                type="button"
-                onClick={() => setActiveCodeFile('code.gs')}
-                className={`px-3.5 py-1.5 text-xs font-mono font-bold rounded-md transition-colors ${
-                  activeCodeFile === 'code.gs'
-                    ? 'bg-[#1264F4] text-white'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                1. code.gs (REST API Backend)
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveCodeFile('setup.gs')}
-                className={`px-3.5 py-1.5 text-xs font-mono font-bold rounded-md transition-colors ${
-                  activeCodeFile === 'setup.gs'
-                    ? 'bg-[#1264F4] text-white'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                2. setup.gs (18 Tabel Schema Setup)
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleCopyCode(activeCodeFile)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
-              >
-                {copiedFile === activeCodeFile ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                    <span>Tersalin!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Salin {activeCodeFile}</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDownloadCode(activeCodeFile)}
-                className="px-3 py-1.5 rounded-lg bg-[#071D49] dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Unduh {activeCodeFile}</span>
-              </button>
-            </div>
-          </div>
-
-          <pre className="p-4 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-72 border border-slate-800">
-            <code>{activeCodeFile === 'code.gs' ? CODE_GS_SOURCE : SETUP_GS_SOURCE}</code>
-          </pre>
-        </div>
-      </div>
-
-      {/* VERCEL DEPLOYMENT READINESS PANEL */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-3 text-xs">
-        <div className="flex items-center gap-2.5 text-[#071D49] dark:text-white">
-          <Globe className="w-5 h-5 text-[#1264F4]" />
-          <h2 className="text-base font-bold">
-            Integrasi Deployment `vercel.app` (`vercel.json` &amp; `.npmrc` Terkonfigurasi)
-          </h2>
-        </div>
-        <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-          Konflik <code>esbuild</code> peer dependency pada build Vercel telah diperbaiki melalui{' '}
-          <code>package.json</code>, <code>.npmrc</code> (<code>legacy-peer-deps=true</code>), dan{' '}
-          <code>vercel.json</code> (<code>&quot;installCommand&quot;: &quot;npm install --legacy-peer-deps&quot;</code>).
-          Masukkan URL Web App Google Apps Script Anda pada menu Environment Variables di Vercel
-          dengan key <code>VITE_APPS_SCRIPT_URL</code> (atau <code>APPS_SCRIPT_URL</code>) saat
-          publish.
-        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

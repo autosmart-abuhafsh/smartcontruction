@@ -403,7 +403,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           type: res.code === 'XENDIT_NOT_CONFIGURED' ? 'warning' : 'error',
           text:
             res.error ||
-            'Invoice Xendit gagal dibuat. Pastikan XENDIT_SECRET_KEY (xnd_development_...) sudah diisi pada Vercel Environment Variables / AI Studio Secrets.',
+            'Invoice Xendit gagal dibuat. Pastikan XENDIT_SECRET_KEY (xnd_development_...) sudah dikonfigurasi pada Server Environment.',
         });
         await refreshServerData();
         return;
@@ -464,7 +464,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           type: res.code === 'MIDTRANS_NOT_CONFIGURED' ? 'warning' : 'error',
           text:
             res.error ||
-            'Transaksi Midtrans gagal dibuat. Pastikan MIDTRANS_SERVER_KEY dan MIDTRANS_CLIENT_KEY sudah dikonfigurasi di Vercel Environment Variables.',
+            'Transaksi Midtrans gagal dibuat. Pastikan MIDTRANS_SERVER_KEY dan MIDTRANS_CLIENT_KEY sudah dikonfigurasi pada Server Environment.',
         });
         await refreshServerData();
         return;
@@ -781,7 +781,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 Untuk mengaktifkan simulasi lengkap <strong>Setor Dana → Dana Ditahan → Cair ke Rekening Kontraktor</strong> hari ini,
                 buat <strong>Secret Key Mode Tes</strong> (<code className="font-mono">xnd_development_...</code>) di Xendit Dashboard
                 (<em>Settings → Developers → API Keys</em> dengan izin <strong>Money-in: Write</strong> &amp; <strong>Money-out: Write</strong>),
-                lalu simpan sebagai <code className="font-mono font-bold">XENDIT_SECRET_KEY</code> di Vercel Environment Variables / Secrets.
+                lalu simpan sebagai <code className="font-mono font-bold">XENDIT_SECRET_KEY</code> pada konfigurasi Server Environment.
               </p>
             </div>
           </div>
@@ -1034,11 +1034,10 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 <div className="flex flex-wrap items-center gap-2">
                   <Webhook className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    Xendit Webhook URL (Invoices):
+                    Xendit Webhook Endpoint (Invoices):
                   </span>
                   <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
-                    {runtimeConfig?.xendit?.webhookNotificationUrl ||
-                      'https://smartcontracthouse.vercel.app/api/xendit/webhook'}
+                    /api/xendit/webhook
                   </code>
                 </div>
                 <span className="text-[11px] font-mono text-slate-500">
@@ -1048,11 +1047,10 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               <div className="flex flex-wrap items-center gap-2">
                 <Webhook className="w-4 h-4 text-[#1264F4] shrink-0" />
                 <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Midtrans Notification URL:
+                  Midtrans Notification Endpoint:
                 </span>
                 <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-[#071D49] dark:text-blue-300">
-                  {runtimeConfig?.midtrans.webhookNotificationUrl ||
-                    'https://smartcontracthouse.vercel.app/api/midtrans/notification'}
+                  /api/midtrans/notification
                 </code>
               </div>
             </div>
