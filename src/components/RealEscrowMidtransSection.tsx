@@ -4,7 +4,9 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
+  ExternalLink,
   FileText,
   Landmark,
   RefreshCw,
@@ -26,11 +28,14 @@ import type {
 } from '../types/smartbuild';
 import {
   checkMidtransOrderStatusApi,
+  checkXenditOrderStatusApi,
   createMidtransSnapOrderApi,
   createMilestoneReleaseRequestApi,
+  createXenditInvoiceApi,
   executeContractorPayoutApi,
   fetchPaymentRuntimeConfig,
   fetchServerFinancialLedger,
+  fetchXenditBalanceApi,
   loadMidtransSnapScript,
   PaymentRuntimeConfigResponse,
 } from '../services/paymentApiService';
@@ -180,6 +185,8 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
 
   // Payment Checkout Modal State
   const [showPayModal, setShowPayModal] = useState<boolean>(false);
+  const [selectedGateway, setSelectedGateway] = useState<'XENDIT' | 'MIDTRANS'>('XENDIT');
+  const [gatewayManuallyChosen, setGatewayManuallyChosen] = useState<boolean>(false);
   const [selectedContractId, setSelectedContractId] = useState<string>(
     () => db.contracts[0]?.id || ''
   );
@@ -193,6 +200,21 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     'gopay',
   ]);
   const [isCreatingOrder, setIsCreatingOrder] = useState<boolean>(false);
+  const [createdXenditOrder, setCreatedXenditOrder] = useState<{
+    orderId: string;
+    invoiceId: string;
+    invoiceUrl: string;
+    amount: number;
+    projectName: string;
+  } | null>(null);
+  const [copiedXenditUrl, setCopiedXenditUrl] = useState<boolean>(false);
+  const [xenditBalance, setXenditBalance] = useState<{
+    ok: boolean;
+    balance: number;
+    environment?: 'TEST_MODE' | 'LIVE_MODE';
+    error?: string;
+  } | null>(null);
+  const [isLoadingBalance, setIsLoadingBalance] = useState<boolean>(false);
   const [actionBanner, setActionBanner] = useState<{
     type: 'info' | 'warning' | 'error' | 'success';
     text: string;
@@ -204,8 +226,22 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   const [busyMilestoneId, setBusyMilestoneId] = useState<string | null>(null);
   const [busyPayoutReleaseId, setBusyPayoutReleaseId] = useState<string | null>(null);
 
-  // Owner approval checkboxes per milestone for milestone release request
+  // Owner approval checkboxes & Dana Retensi (%) per milestone for milestone release request
   const [ownerApprovals, setOwnerApprovals] = useState<Record<string, boolean>>({});
+  const [retentionRates, setRetentionRates] = useState<Record<string, number>>({});
+
+  const safeHttpsUrl = (url?: string): string | null =>
+    url && url.startsWith('https://') ? url : null;
+
+  const refreshXenditBalance = async () => {
+    setIsLoadingBalance(true);
+    try {
+      const bal = await fetchXenditBalanceApi(currentUser);
+      setXenditBalance(bal);
+    } finally {
+      setIsLoadingBalance(false);
+    }
+  };
 
   const refreshServerData = async () => {
     setIsLoadingLedger(true);
@@ -214,7 +250,17 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         fetchPaymentRuntimeConfig(),
         fetchServerFinancialLedger(currentUser),
       ]);
-      if (cfg) setRuntimeConfig(cfg);
+      if (cfg) {
+        setRuntimeConfig(cfg);
+        if (!gatewayManuallyChosen && cfg.recommendedGateway) {
+          setSelectedGateway(cfg.recommendedGateway);
+        }
+        if (cfg.xendit?.configured) {
+          void refreshXenditBalance();
+        } else {
+          setXenditBalance(null);
+        }
+      }
       if (led) setLedger(led);
     } finally {
       setIsLoadingLedger(false);
@@ -315,8 +361,72 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     );
   };
 
-  const handleStartMidtransPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleStartXenditPayment = async () => {
+    if (!activeContract || !activeProject) {
+      setActionBanner({
+        type: 'warning',
+        text: 'Belum ada kontrak proyek aktif. Silakan buat proyek & kontrak terlebih dahulu di menu Proyek Saya / Kontrak Digital.',
+      });
+      return;
+    }
+
+    setIsCreatingOrder(true);
+    setActionBanner(null);
+    setCreatedXenditOrder(null);
+    setCopiedXenditUrl(false);
+
+    const ms =
+      selectedMilestoneId !== 'FULL_CONTRACT'
+        ? contractMilestones.find((m) => m.id === selectedMilestoneId)
+        : undefined;
+
+    try {
+      const res = await createXenditInvoiceApi(currentUser, {
+        projectId: activeProject.id,
+        projectName: activeProject.name,
+        contractId: activeContract.id,
+        contractNumber: activeContract.contractNumber,
+        contractTotalValue: activeContract.totalValue,
+        milestoneId: ms?.id,
+        milestonePercentage: ms?.weightPercentage,
+        requestedAmount: calculatedBillAmount,
+        beneficiaryUserId: contractorUser?.id,
+        beneficiaryName: contractorUser?.name,
+        successRedirectUrl:
+          typeof window !== 'undefined' && window.location.origin.startsWith('https://')
+            ? window.location.origin
+            : undefined,
+      });
+
+      if (!res.ok || !res.invoiceUrl || !res.orderId) {
+        setActionBanner({
+          type: res.code === 'XENDIT_NOT_CONFIGURED' ? 'warning' : 'error',
+          text:
+            res.error ||
+            'Invoice Xendit gagal dibuat. Pastikan XENDIT_SECRET_KEY (xnd_development_...) sudah diisi pada Vercel Environment Variables / AI Studio Secrets.',
+        });
+        await refreshServerData();
+        return;
+      }
+
+      setCreatedXenditOrder({
+        orderId: res.orderId,
+        invoiceId: res.invoiceId || res.transaction?.xenditInvoiceId || '-',
+        invoiceUrl: res.invoiceUrl,
+        amount: res.transaction?.amount || calculatedBillAmount,
+        projectName: activeProject.name,
+      });
+      setActionBanner({
+        type: 'success',
+        text: `Invoice Xendit ${res.orderId} berhasil dibuat. Buka tautan Xendit Checkout untuk klik "Simulate Payment", lalu klik "Cek Status Xendit" untuk konfirmasi dana ditahan.`,
+      });
+      await refreshServerData();
+    } finally {
+      setIsCreatingOrder(false);
+    }
+  };
+
+  const handleStartMidtransPayment = async () => {
     if (!activeContract || !activeProject) {
       setActionBanner({
         type: 'warning',
@@ -380,21 +490,21 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               type: 'info',
               text: `Transaksi ${res.orderId} dikirim dari browser. Memverifikasi status resmi melalui backend Midtrans Status API & Webhook...`,
             });
-            if (res.orderId) void handleCheckOrderStatus(res.orderId);
+            if (res.orderId) void handleCheckOrderStatus(res.orderId, 'MIDTRANS_SNAP');
           },
           onPending: () => {
             setActionBanner({
               type: 'info',
               text: `Order ${res.orderId} berstatus Menunggu Pembayaran (Pending). Silakan selesaikan pembayaran di Virtual Account / QRIS Sandbox Midtrans.`,
             });
-            if (res.orderId) void handleCheckOrderStatus(res.orderId);
+            if (res.orderId) void handleCheckOrderStatus(res.orderId, 'MIDTRANS_SNAP');
           },
           onError: () => {
             setActionBanner({
               type: 'error',
               text: `Pembayaran untuk order ${res.orderId} gagal atau dibatalkan pada Snap Midtrans.`,
             });
-            if (res.orderId) void handleCheckOrderStatus(res.orderId);
+            if (res.orderId) void handleCheckOrderStatus(res.orderId, 'MIDTRANS_SNAP');
           },
           onClose: () => {
             setActionBanner({
@@ -415,17 +525,41 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     }
   };
 
-  const handleCheckOrderStatus = async (orderId: string) => {
+  const handlePaymentFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedGateway === 'XENDIT') {
+      await handleStartXenditPayment();
+    } else {
+      await handleStartMidtransPayment();
+    }
+  };
+
+  const handleCheckOrderStatus = async (
+    orderId: string,
+    provider?: 'MIDTRANS_SNAP' | 'XENDIT_INVOICE'
+  ) => {
     setCheckingOrderId(orderId);
     try {
-      const res = await checkMidtransOrderStatusApi(currentUser, orderId);
+      const txMatch = transactions.find((t) => t.orderId === orderId);
+      const effectiveProvider = provider || txMatch?.paymentProvider || 'MIDTRANS_SNAP';
+
+      const res =
+        effectiveProvider === 'XENDIT_INVOICE'
+          ? await checkXenditOrderStatusApi(currentUser, orderId)
+          : await checkMidtransOrderStatusApi(currentUser, orderId);
+
       if (res.ok && res.transaction) {
+        const isHeld = res.transaction.custodyStatus === 'HELD_CONFIRMED';
         setActionBanner({
-          type: 'info',
+          type: isHeld ? 'success' : 'info',
           text: `Status server untuk ${orderId}: Payment=${res.transaction.paymentStatus} · Custody=${res.transaction.custodyStatus}${
-            res.error ? ` (${res.error})` : ''
-          }`,
+            isHeld ? ' (Dana Terkonfirmasi Ditahan di Saldo Penampungan)' : ''
+          }${res.error ? ` (${res.error})` : ''}`,
         });
+        if (isHeld && createdXenditOrder?.orderId === orderId) {
+          setShowPayModal(false);
+          setCreatedXenditOrder(null);
+        }
       } else {
         setActionBanner({
           type: 'warning',
@@ -448,6 +582,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     const approvedVer = msVerifications.find(
       (v) => v.status === 'Disetujui' && v.approvedPercentage >= 100
     );
+    const retentionPct = retentionRates[ms.id] ?? 0;
 
     setBusyMilestoneId(ms.id);
     setActionBanner(null);
@@ -474,6 +609,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         beneficiaryAccountHolder: contractorUser?.bankAccountHolder || '',
         depositorUserId: ownerUser?.id,
         depositorAccountNumber: ownerUser?.bankAccountNumber,
+        retentionPercentage: retentionPct,
       });
 
       if (!res.ok) {
@@ -524,13 +660,26 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
 
   return (
     <div className="space-y-5">
-      {/* Top Banner: Real Midtrans Payment & Honest Escrow Custody Status */}
+      {/* Top Banner: Xendit Mode Tes & Midtrans Payment + Honest Escrow Custody Status */}
       <div className="bg-gradient-to-r from-[#071D49] via-[#0B2B68] to-[#0E3A5D] text-white rounded-xl p-5 border border-blue-500/30 shadow-md space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold ${
+                  runtimeConfig?.xendit?.configured
+                    ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+                    : 'bg-sky-500/25 border border-sky-300/40 text-sky-100'
+                }`}
+              >
+                XENDIT ({runtimeConfig?.xendit?.configured
+                  ? runtimeConfig.xendit.isTestMode
+                    ? 'MODE TES AKTIF'
+                    : 'LIVE MODE'
+                  : 'SIAP AKTIVASI MODE TES'})
+              </span>
               <span className="px-2.5 py-0.5 rounded bg-blue-400/20 border border-blue-300/40 text-blue-100 text-[11px] font-mono font-bold">
-                MIDTRANS SNAP ({runtimeConfig?.midtrans.environment || 'SANDBOX'})
+                MIDTRANS ({runtimeConfig?.midtrans.environment || 'SANDBOX'})
               </span>
               <span
                 className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold ${
@@ -548,17 +697,17 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                     : 'bg-slate-500/30 border border-slate-400/40 text-slate-200'
                 }`}
               >
-                PAYOUT: {runtimeConfig?.payout.enabled ? 'AKTIF' : 'NONAKTIF (BELUM AKTIVASI)'}
+                PAYOUT: {runtimeConfig?.payout.enabled ? runtimeConfig.payout.provider : 'NONAKTIF'}
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-bold">
-              Sistem Pembayaran Midtrans Snap, Custody Escrow &amp; Pencairan Milestone Server-Authoritative
+              Sistem Escrow Smart Contract: Xendit Mode Tes (Invoice + Saldo + Payout) &amp; Midtrans Snap
             </h2>
             <p className="text-xs text-blue-100 leading-relaxed max-w-3xl">
-              Seluruh order pembayaran dibuat dan diverifikasi di server (Vercel Serverless API),
-              memisahkan secara tegas antara <strong>Payment Status (Midtrans)</strong>,{' '}
-              <strong>Custody Status (Penahanan Dana Mitra Resmi)</strong>, dan{' '}
-              <strong>Payout Status (Pencairan ke Rekening Kontraktor)</strong>.
+              Pemilik proyek menyetor dana melalui <strong>Xendit Mode Tes</strong> (atau Midtrans Snap),
+              dana ditahan pada <strong>Saldo Penampungan Xendit</strong> selama pelaksanaan &amp;
+              verifikasi bukti digital (H0–H185), dan dicairkan (<strong>Bukan Dana Retensi</strong>)
+              langsung ke rekening kontraktor melalui <strong>Xendit Payouts v2</strong> setelah syarat terpenuhi.
             </p>
           </div>
 
@@ -576,27 +725,63 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               type="button"
               onClick={() => {
                 setActionBanner(null);
+                setCreatedXenditOrder(null);
                 setShowPayModal(true);
               }}
               className="px-4 py-2.5 rounded-lg bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-2 shadow-md cursor-pointer"
             >
               <CreditCard className="w-4 h-4" />
-              <span>Bayar Dana Proyek (Midtrans Snap)</span>
+              <span>Bayar Dana Proyek (Xendit / Midtrans)</span>
             </button>
           </div>
         </div>
 
-        {/* Honest Escrow Provider Not Configured Notice */}
+        {/* Live Xendit Mode Tes Cash Balance Card when configured */}
+        {runtimeConfig?.xendit?.configured && (
+          <div className="p-3.5 rounded-lg bg-emerald-950/55 border border-emerald-400/40 text-emerald-100 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Landmark className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-emerald-200">
+                  Saldo Penampungan Xendit ({runtimeConfig.xendit.isTestMode ? 'Mode Tes — Real API' : 'Live Mode'})
+                </div>
+                <div className="text-sm sm:text-base font-extrabold font-mono text-white mt-0.5">
+                  {xenditBalance?.ok
+                    ? formatRupiah(xenditBalance.balance)
+                    : isLoadingBalance
+                      ? 'Memuat saldo Xendit...'
+                      : xenditBalance?.error || 'Saldo belum tersedia'}
+                </div>
+                <div className="text-[11px] text-emerald-200/90 mt-0.5">
+                  Custody: {runtimeConfig.escrow.custodyHolderLabel} · Payout: {runtimeConfig.payout.provider}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshXenditBalance()}
+              disabled={isLoadingBalance}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/40 text-white text-[11px] font-bold flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingBalance ? 'animate-spin' : ''}`} />
+              <span>Segarkan Saldo Xendit</span>
+            </button>
+          </div>
+        )}
+
+        {/* Honest Setup Notice when Xendit Mode Tes / Escrow is not yet configured */}
         {(!runtimeConfig || !runtimeConfig.escrow.enabled) && (
           <div className="p-3.5 rounded-lg bg-amber-950/60 border border-amber-400/50 text-amber-100 text-xs flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <div className="font-bold text-amber-200">
-                Pemberitahuan Admin: ESCROW_PROVIDER_NOT_CONFIGURED (Penahanan Dana Pihak Ketiga Belum Aktif)
+                Aktivasi Xendit Mode Tes (Simulasi Real Invoice + Saldo Penampungan + Payout Bank Mandiri)
               </div>
               <p className="leading-relaxed">
-                {runtimeConfig?.escrow.notice ||
-                  'Midtrans Snap standar memproses pembayaran ke saldo merchant dan bukan layanan custody escrow pihak ketiga berbasis milestone. Status SETTLEMENT dari Midtrans TIDAK otomatis mengubah dana menjadi Dana Terkonfirmasi Ditahan (HELD_CONFIRMED) sampai mitra escrow berizin dikonfigurasi.'}
+                Untuk mengaktifkan simulasi lengkap <strong>Setor Dana → Dana Ditahan → Cair ke Rekening Kontraktor</strong> hari ini,
+                buat <strong>Secret Key Mode Tes</strong> (<code className="font-mono">xnd_development_...</code>) di Xendit Dashboard
+                (<em>Settings → Developers → API Keys</em> dengan izin <strong>Money-in: Write</strong> &amp; <strong>Money-out: Write</strong>),
+                lalu simpan sebagai <code className="font-mono font-bold">XENDIT_SECRET_KEY</code> di Vercel Environment Variables / Secrets.
               </p>
             </div>
           </div>
@@ -697,12 +882,12 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             </div>
             <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
               <div className="text-[11px] text-blue-700 dark:text-blue-300">
-                Dibayarkan via Midtrans (PAID)
+                Dibayarkan via Gateway (PAID)
               </div>
               <div className="text-base font-bold font-mono text-[#1264F4] dark:text-blue-400 mt-1">
                 {formatRupiah(totalPaidGateway)}
               </div>
-              <div className="text-[10px] text-slate-500 mt-0.5">Terkonfirmasi Webhook</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Terkonfirmasi Server</div>
             </div>
             <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
               <div className="text-[11px] text-emerald-700 dark:text-emerald-300">
@@ -826,12 +1011,11 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               </div>
               <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
                 <div className="text-[11px] text-blue-700 dark:text-blue-300">
-                  Status Midtrans &amp; Webhook
+                  Status Xendit &amp; Midtrans
                 </div>
                 <div className="text-xs font-bold mt-1 text-slate-900 dark:text-white">
-                  {runtimeConfig?.midtrans.configured
-                    ? `Terhubung (${runtimeConfig.midtrans.environment} · ${runtimeConfig.midtrans.merchantIdMasked})`
-                    : 'Belum Dikonfigurasi di Env Server'}
+                  Xendit: {runtimeConfig?.xendit?.configured ? runtimeConfig.xendit.environment : 'Belum Aktif'} ·
+                  Midtrans: {runtimeConfig?.midtrans.configured ? runtimeConfig.midtrans.environment : 'Belum Aktif'}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
@@ -845,57 +1029,71 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Webhook className="w-4 h-4 text-[#1264F4]" />
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Webhook className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    Xendit Webhook URL (Invoices):
+                  </span>
+                  <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
+                    {runtimeConfig?.xendit?.webhookNotificationUrl ||
+                      'https://smartcontracthouse.vercel.app/api/xendit/webhook'}
+                  </code>
+                </div>
+                <span className="text-[11px] font-mono text-slate-500">
+                  Webhook Events: {webhookEvents.length} · Audit Logs: {auditLogs.length}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Webhook className="w-4 h-4 text-[#1264F4] shrink-0" />
                 <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Payment Notification URL (Midtrans Dashboard):
+                  Midtrans Notification URL:
                 </span>
                 <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-[#071D49] dark:text-blue-300">
                   {runtimeConfig?.midtrans.webhookNotificationUrl ||
                     'https://smartcontracthouse.vercel.app/api/midtrans/notification'}
                 </code>
               </div>
-              <span className="text-[11px] font-mono text-slate-500">
-                Webhook Events: {webhookEvents.length} · Audit Logs: {auditLogs.length}
-              </span>
             </div>
           </div>
         )}
       </div>
 
-      {/* Real Midtrans Transactions Table + Digital Invoice */}
+      {/* Real Payment Transactions Table (Xendit & Midtrans) + Digital Invoice */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#071D49] dark:text-white flex items-center gap-2">
               <Wallet className="w-4 h-4 text-[#1264F4]" />
-              <span>Riwayat Pembayaran Midtrans &amp; Status Custody (Server Ledger)</span>
+              <span>Riwayat Pembayaran Xendit / Midtrans &amp; Status Custody (Server Ledger)</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Setiap transaksi mencantumkan status pembayaran Midtrans, status custody terpisah,
-              pemegang dana aktual, dan invoice digital resmi.
+              Setiap transaksi mencantumkan gateway pembayaran, status pembayaran terverifikasi server,
+              status custody escrow terpisah, dan invoice digital resmi.
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setShowPayModal(true)}
+            onClick={() => {
+              setCreatedXenditOrder(null);
+              setShowPayModal(true);
+            }}
             className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-blue-600 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
           >
             <CreditCard className="w-3.5 h-3.5" />
-            <span>Buat Tagihan Midtrans Baru</span>
+            <span>Buat Tagihan Pembayaran Baru</span>
           </button>
         </div>
 
         {transactions.length === 0 ? (
           <div className="p-6 text-center rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
             <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-              Belum Ada Transaksi Midtrans pada Server Ledger
+              Belum Ada Transaksi Pembayaran pada Server Ledger
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
-              Klik <strong>Bayar Dana Proyek (Midtrans Snap)</strong> untuk membuat Order ID unik di
-              backend dan membuka halaman pembayaran resmi Midtrans Sandbox (QRIS / Virtual Account /
-              Transfer Bank).
+              Klik <strong>Bayar Dana Proyek (Xendit / Midtrans)</strong> untuk membuat tagihan resmi
+              di backend dan melakukan pembayaran (Virtual Account / QRIS / E-Wallet / Simulate Payment Mode Tes).
             </p>
           </div>
         ) : (
@@ -903,10 +1101,10 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 bg-slate-50/70 dark:bg-slate-800/50">
-                  <th className="py-2.5 px-3 font-semibold">Order ID &amp; Tanggal</th>
+                  <th className="py-2.5 px-3 font-semibold">Order ID &amp; Gateway</th>
                   <th className="py-2.5 px-3 font-semibold">Proyek &amp; Penyetor</th>
                   <th className="py-2.5 px-3 font-semibold text-right">Nominal</th>
-                  <th className="py-2.5 px-3 font-semibold">Payment Status (Midtrans)</th>
+                  <th className="py-2.5 px-3 font-semibold">Payment Status</th>
                   <th className="py-2.5 px-3 font-semibold">Custody Status &amp; Pemegang Dana</th>
                   <th className="py-2.5 px-3 font-semibold">Aksi</th>
                 </tr>
@@ -915,12 +1113,26 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 {transactions.map((tx) => {
                   const pBadge = renderPaymentBadge(tx.paymentStatus);
                   const cBadge = renderCustodyBadge(tx.custodyStatus);
+                  const isXendit = tx.paymentProvider === 'XENDIT_INVOICE';
+                  const payUrl = safeHttpsUrl(isXendit ? tx.xenditInvoiceUrl : tx.snapRedirectUrl);
                   return (
                     <tr key={tx.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-3 font-mono">
-                        <div className="font-bold text-slate-900 dark:text-white">{tx.orderId}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-slate-900 dark:text-white">{tx.orderId}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                              isXendit
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                            }`}
+                          >
+                            {isXendit ? 'XENDIT' : 'MIDTRANS'}
+                          </span>
+                        </div>
                         <div className="text-[10px] text-slate-400">
-                          {formatDateID(tx.createdAt)} · {tx.midtransTransactionId || 'Menunggu Webhook'}
+                          {formatDateID(tx.createdAt)} ·{' '}
+                          {tx.xenditInvoiceId || tx.midtransTransactionId || 'Menunggu Konfirmasi'}
                         </div>
                       </td>
                       <td className="py-3 px-3">
@@ -949,9 +1161,20 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {payUrl && tx.paymentStatus === 'PENDING' && (
+                            <a
+                              href={payUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>{isXendit ? 'Bayar Xendit' : 'Bayar'}</span>
+                            </a>
+                          )}
                           <button
                             type="button"
-                            onClick={() => void handleCheckOrderStatus(tx.orderId)}
+                            onClick={() => void handleCheckOrderStatus(tx.orderId, tx.paymentProvider)}
                             disabled={checkingOrderId === tx.orderId}
                             className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold cursor-pointer"
                           >
@@ -1030,13 +1253,16 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               const existingReq = releaseRequests.find((r) => r.milestoneId === ms.id);
               const existingPayout = payoutTransactions.find((p) => p.milestoneId === ms.id);
               const ownerChecked = Boolean(ownerApprovals[ms.id]);
+              const retPct = retentionRates[ms.id] ?? 0;
+              const estRetentionAmt = Math.round((ms.nominalValue * retPct) / 100);
+              const estNetAmt = Math.max(0, ms.nominalValue - estRetentionAmt);
 
               return (
                 <div
                   key={ms.id}
                   className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
                 >
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-slate-900 dark:text-white">
                         Tahap {ms.order}: {ms.name} ({ms.weightPercentage}%)
@@ -1072,11 +1298,45 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                         />
                         <span>Persetujuan Pemilik Proyek</span>
                       </label>
+                      <label className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                        <span>Dana Retensi:</span>
+                        <select
+                          aria-label={`Persentase Dana Retensi Tahap ${ms.order}`}
+                          value={retPct}
+                          onChange={(e) =>
+                            setRetentionRates((prev) => ({
+                              ...prev,
+                              [ms.id]: Number(e.target.value),
+                            }))
+                          }
+                          className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold"
+                        >
+                          <option value={0}>0% (Tanpa Retensi)</option>
+                          <option value={5}>5% (Retensi Pemeliharaan)</option>
+                          <option value={10}>10% (Retensi Kontrak)</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Nominal Cair (Bukan Dana Retensi):{' '}
+                      <strong className="font-mono text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(estNetAmt)}
+                      </strong>
+                      {estRetentionAmt > 0 && (
+                        <span className="text-slate-500">
+                          {' '}
+                          · Retensi Ditahan ({retPct}%): {formatRupiah(estRetentionAmt)}
+                        </span>
+                      )}
                     </div>
                     {existingReq && (
                       <div className="text-[11px] text-amber-800 dark:text-amber-300 font-medium">
                         Status Release Request ({existingReq.id}):{' '}
-                        <strong className="font-mono">{existingReq.status}</strong> —{' '}
+                        <strong className="font-mono">{existingReq.status}</strong> · Cair Bersih:{' '}
+                        <strong className="font-mono">
+                          {formatRupiah(existingReq.netReleaseAmount ?? existingReq.amount)}
+                        </strong>
+                        {existingReq.retentionAmount ? ` (Retensi ${formatRupiah(existingReq.retentionAmount)})` : ''} —{' '}
                         {existingReq.reason}
                       </div>
                     )}
@@ -1118,7 +1378,9 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                         <span>
                           {busyPayoutReleaseId === existingReq.id
                             ? 'Memproses...'
-                            : 'Eksekusi Payout'}
+                            : runtimeConfig?.xendit?.configured
+                              ? 'Cairkan Dana (Xendit Payout)'
+                              : 'Eksekusi Payout'}
                         </span>
                       </button>
                     )}
@@ -1202,31 +1464,81 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         </div>
       )}
 
-      {/* Modal: Bayar Dana Proyek via Midtrans Snap */}
+      {/* Modal: Bayar Dana Proyek via Xendit Mode Tes atau Midtrans Snap */}
       {showPayModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Bayar Dana Proyek via Midtrans Snap"
+            aria-label="Bayar Dana Proyek via Xendit atau Midtrans"
             className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-6 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1264F4]">
-                  MIDTRANS SNAP PAYMENT GATEWAY ({runtimeConfig?.midtrans.environment || 'SANDBOX'})
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  {selectedGateway === 'XENDIT'
+                    ? `XENDIT CHECKOUT (${runtimeConfig?.xendit?.isTestMode === false ? 'LIVE MODE' : 'MODE TES'})`
+                    : `MIDTRANS SNAP (${runtimeConfig?.midtrans.environment || 'SANDBOX'})`}
                 </span>
                 <h3 className="text-base sm:text-lg font-bold text-[#071D49] dark:text-white">
-                  Bayar Dana Proyek via Midtrans Snap
+                  Bayar Dana Proyek ke Smart Contract Escrow
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setShowPayModal(false)}
-                aria-label="Tutup formulir pembayaran Midtrans"
-                className="p-1 text-slate-400 hover:text-slate-600"
+                onClick={() => {
+                  setShowPayModal(false);
+                  setCreatedXenditOrder(null);
+                }}
+                aria-label="Tutup formulir pembayaran"
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Gateway Switcher */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGateway('XENDIT');
+                  setGatewayManuallyChosen(true);
+                  setCreatedXenditOrder(null);
+                }}
+                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                  selectedGateway === 'XENDIT'
+                    ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/50 text-slate-900 dark:text-white'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-extrabold">Xendit Mode Tes</span>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold">
+                    DISARANKAN
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Invoice + Saldo Penampungan + Payout Bank Mandiri
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGateway('MIDTRANS');
+                  setGatewayManuallyChosen(true);
+                  setCreatedXenditOrder(null);
+                }}
+                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                  selectedGateway === 'MIDTRANS'
+                    ? 'border-[#1264F4] bg-blue-50/80 dark:bg-blue-950/50 text-slate-900 dark:text-white'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <div className="text-xs font-extrabold">Midtrans Snap (Sandbox)</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  QRIS &amp; Virtual Account via Midtrans Snap Pop-up
+                </div>
               </button>
             </div>
 
@@ -1251,8 +1563,78 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                   </button>
                 )}
               </div>
+            ) : createdXenditOrder ? (
+              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 space-y-3 text-xs">
+                <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200 font-extrabold text-sm">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Invoice Xendit Mode Tes Siap Dibayar</span>
+                </div>
+                <div className="space-y-1 text-slate-700 dark:text-slate-200">
+                  <div>
+                    Order ID: <strong className="font-mono">{createdXenditOrder.orderId}</strong>
+                  </div>
+                  <div>
+                    Xendit Invoice ID:{' '}
+                    <strong className="font-mono">{createdXenditOrder.invoiceId}</strong>
+                  </div>
+                  <div>
+                    Proyek: <strong>{createdXenditOrder.projectName}</strong> · Nominal:{' '}
+                    <strong className="font-mono">{formatRupiah(createdXenditOrder.amount)}</strong>
+                  </div>
+                </div>
+                <p className="text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                  1. Klik <strong>Buka Halaman Pembayaran Xendit</strong> di bawah.<br />
+                  2. Pilih metode (VA Mandiri / BCA / QRIS) lalu klik <strong>Simulate Payment</strong> di halaman Xendit Mode Tes.<br />
+                  3. Kembali ke sini dan klik <strong>Cek Status Xendit Sekarang</strong> agar saldo langsung terkonfirmasi ditahan (HELD_CONFIRMED).
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {safeHttpsUrl(createdXenditOrder.invoiceUrl) && (
+                    <a
+                      href={createdXenditOrder.invoiceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Buka Halaman Pembayaran Xendit</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (navigator.clipboard) {
+                        void navigator.clipboard.writeText(createdXenditOrder.invoiceUrl);
+                        setCopiedXenditUrl(true);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-lg border border-emerald-400 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{copiedXenditUrl ? 'Link Tersalin' : 'Salin Link'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkingOrderId === createdXenditOrder.orderId}
+                    onClick={() =>
+                      void handleCheckOrderStatus(createdXenditOrder.orderId, 'XENDIT_INVOICE')
+                    }
+                    className="px-3.5 py-2 rounded-lg bg-[#071D49] hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        checkingOrderId === createdXenditOrder.orderId ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {checkingOrderId === createdXenditOrder.orderId
+                        ? 'Memeriksa...'
+                        : 'Cek Status Xendit Sekarang'}
+                    </span>
+                  </button>
+                </div>
+              </div>
             ) : (
-              <form onSubmit={handleStartMidtransPayment} className="space-y-4 text-xs">
+              <form onSubmit={handlePaymentFormSubmit} className="space-y-4 text-xs">
                 <div>
                   <label
                     htmlFor="midtrans-contract-select"
@@ -1317,35 +1699,47 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                   </div>
                 </div>
 
-                <div>
-                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    3. Kanal Pembayaran Midtrans yang Diaktifkan
+                {selectedGateway === 'MIDTRANS' ? (
+                  <div>
+                    <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      3. Kanal Pembayaran Midtrans yang Diaktifkan
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {CHANNEL_OPTIONS.map((ch) => (
+                        <label
+                          key={ch.id}
+                          className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedChannels.includes(ch.id)}
+                            onChange={() => toggleChannel(ch.id)}
+                          />
+                          <span className="font-medium text-slate-800 dark:text-slate-200">
+                            {ch.label}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {CHANNEL_OPTIONS.map((ch) => (
-                      <label
-                        key={ch.id}
-                        className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedChannels.includes(ch.id)}
-                          onChange={() => toggleChannel(ch.id)}
-                        />
-                        <span className="font-medium text-slate-800 dark:text-slate-200">
-                          {ch.label}
-                        </span>
-                      </label>
-                    ))}
+                ) : (
+                  <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed space-y-1">
+                    <div className="font-bold">Kanal Pembayaran Xendit Checkout (Otomatis)</div>
+                    <p>
+                      Halaman Xendit Mode Tes menyediakan Virtual Account (Mandiri, BCA, BNI, BRI, BSI),
+                      QRIS, dan E-Wallet lengkap dengan tombol <strong>Simulate Payment</strong> agar dana
+                      langsung masuk ke Saldo Penampungan Xendit dan siap dicairkan ke rekening kontraktor.
+                    </p>
                   </div>
-                </div>
+                )}
 
                 <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[11px] text-blue-900 dark:text-blue-200 leading-relaxed flex items-start gap-2">
                   <Clock className="w-4 h-4 shrink-0 mt-0.5 text-[#1264F4]" />
                   <span>
-                    Redirect atau penutupan jendela browser <strong>tidak dianggap bukti lunas</strong>.
-                    Status transaksi baru berubah menjadi <strong>Pembayaran Berhasil (PAID)</strong>{' '}
-                    setelah backend menerima dan memverifikasi tanda tangan SHA-512 webhook Midtrans.
+                    Redirect browser <strong>tidak dianggap bukti lunas</strong>. Status transaksi baru
+                    berubah menjadi <strong>Pembayaran Berhasil (PAID)</strong> setelah backend
+                    memverifikasi Webhook resmi atau Status API{' '}
+                    {selectedGateway === 'XENDIT' ? 'Xendit' : 'Midtrans'}.
                   </span>
                 </div>
 
@@ -1353,7 +1747,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                   <button
                     type="button"
                     onClick={() => setShowPayModal(false)}
-                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer"
                   >
                     Batal
                   </button>
@@ -1365,8 +1759,12 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                     <CreditCard className="w-4 h-4" />
                     <span>
                       {isCreatingOrder
-                        ? 'Membuat Snap Token...'
-                        : 'Lanjutkan ke Pembayaran Midtrans'}
+                        ? selectedGateway === 'XENDIT'
+                          ? 'Membuat Invoice Xendit...'
+                          : 'Membuat Snap Token...'
+                        : selectedGateway === 'XENDIT'
+                          ? 'Buat Invoice Xendit (Mode Tes)'
+                          : 'Lanjutkan ke Pembayaran Midtrans'}
                     </span>
                   </button>
                 </div>
@@ -1430,8 +1828,14 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Midtrans Transaction ID</span>
-                <span className="font-mono">{invoiceTx.midtransTransactionId || '-'}</span>
+                <span className="text-slate-500">
+                  {invoiceTx.paymentProvider === 'XENDIT_INVOICE'
+                    ? 'Xendit Invoice ID'
+                    : 'Midtrans Transaction ID'}
+                </span>
+                <span className="font-mono">
+                  {invoiceTx.xenditInvoiceId || invoiceTx.midtransTransactionId || '-'}
+                </span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">Status Pembayaran</span>
@@ -1473,18 +1877,28 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             </div>
 
             <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
-              {invoiceTx.snapRedirectUrl && invoiceTx.paymentStatus === 'PENDING' ? (
-                <a
-                  href={invoiceTx.snapRedirectUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3.5 py-2 rounded-lg bg-[#10B981] text-white font-bold"
-                >
-                  Buka Halaman Midtrans Snap
-                </a>
-              ) : (
-                <span className="text-[10px] text-slate-400">Tercatat pada Server Ledger</span>
-              )}
+              {(() => {
+                const isXendit = invoiceTx.paymentProvider === 'XENDIT_INVOICE';
+                const checkoutHref = safeHttpsUrl(
+                  isXendit ? invoiceTx.xenditInvoiceUrl : invoiceTx.snapRedirectUrl
+                );
+                if (checkoutHref && invoiceTx.paymentStatus === 'PENDING') {
+                  return (
+                    <a
+                      href={checkoutHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2 rounded-lg bg-[#10B981] text-white font-bold inline-flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>
+                        {isXendit ? 'Buka Halaman Xendit Checkout' : 'Buka Halaman Midtrans Snap'}
+                      </span>
+                    </a>
+                  );
+                }
+                return <span className="text-[10px] text-slate-400">Tercatat pada Server Ledger</span>;
+              })()}
               <button
                 type="button"
                 onClick={() => window.print()}

@@ -21,6 +21,14 @@ import {
 } from './midtransClient';
 import { executeContractorPayout, getPayoutRuntimeConfig } from './payoutAdapter';
 import {
+  createXenditInvoice,
+  fetchXenditInvoiceStatus,
+  getXenditPublicConfig,
+  getXenditRuntimeConfig,
+  mapXenditInvoiceStatusToPaymentStatus,
+  verifyXenditCallbackToken,
+} from './xenditClient';
+import {
   AuthenticatedSessionUser,
   mapMidtransStatusToPaymentStatus,
   parseMidtransGrossAmount,
@@ -92,6 +100,7 @@ export class FinancialLedgerEngine {
 
   public getProviderConfig(): EscrowProviderConfigRecord {
     const midtransPublic = getMidtransPublicConfig();
+    const xenditPublic = getXenditPublicConfig();
     const escrowInfo = this.resolveEscrowAdapter().getInfo();
     const payoutCfg = getPayoutRuntimeConfig();
 
@@ -100,6 +109,9 @@ export class FinancialLedgerEngine {
       midtransConfigured: midtransPublic.configured,
       midtransEnvironment: midtransPublic.environment,
       midtransMerchantIdMasked: midtransPublic.merchantIdMasked,
+      xenditConfigured: xenditPublic.configured,
+      xenditEnvironment: xenditPublic.environment,
+      xenditWebhookUrl: xenditPublic.webhookNotificationUrl,
       escrowProviderName: escrowInfo.providerName,
       escrowProviderStatus: escrowInfo.providerStatus,
       escrowProviderEnabled: escrowInfo.enabled,
@@ -585,6 +597,566 @@ export class FinancialLedgerEngine {
   }
 
   /**
+   * Creates a real Xendit Invoice from the backend (POST /api/xendit/create-invoice).
+   * Works immediately in Xendit Mode Tes (xnd_development_...) with hosted checkout URL.
+   */
+  public async createXenditInvoiceOrder(
+    actor: AuthenticatedSessionUser,
+    input: {
+      projectId: string;
+      projectName: string;
+      contractId: string;
+      contractNumber?: string;
+      contractTotalValue: number;
+      milestoneId?: string;
+      milestonePercentage?: number;
+      requestedAmount?: number;
+      beneficiaryUserId?: string;
+      beneficiaryName?: string;
+      idempotencyKey?: string;
+      successRedirectUrl?: string;
+    },
+    fetchImpl: typeof fetch = fetch
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    code?: string;
+    error?: string;
+    transaction?: PaymentTransactionRecord;
+    invoiceId?: string;
+    invoiceUrl?: string;
+  }> {
+    if (actor.role !== 'client' && actor.role !== 'super_admin') {
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: 'FORBIDDEN_ROLE',
+        error:
+          'Hanya Pemilik Proyek (Owner) atau Administrator yang berhak membuat tagihan penyetoran dana proyek.',
+      };
+    }
+
+    const projectId = sanitizeText(input.projectId, 64);
+    const projectName = sanitizeText(input.projectName, 160);
+    const contractId = sanitizeText(input.contractId, 64);
+    const contractNumber = sanitizeText(input.contractNumber || contractId, 64);
+
+    if (!projectId || !contractId || !projectName) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'INVALID_CONTRACT_REFERENCE',
+        error: 'Data proyek dan kontrak wajib lengkap sebelum membuat Invoice Xendit.',
+      };
+    }
+
+    const amountCheck = this.resolveAuthoritativePaymentAmount({
+      contractId,
+      contractTotalValue: input.contractTotalValue,
+      milestoneId: input.milestoneId,
+      milestonePercentage: input.milestonePercentage,
+      requestedAmount: input.requestedAmount,
+    });
+    if (!amountCheck.ok) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'AMOUNT_MISMATCH',
+        error: amountCheck.error,
+      };
+    }
+
+    const idempotencyKey =
+      sanitizeText(input.idempotencyKey, 80) ||
+      `xnd-idem-${contractId}-${input.milestoneId || 'full'}-${amountCheck.amount}-${Date.now()}`;
+
+    const alreadyPaid = this.paymentTransactions.find(
+      (tx) =>
+        tx.contractId === contractId &&
+        (tx.milestoneId || '') === (input.milestoneId || '') &&
+        tx.paymentStatus === 'PAID'
+    );
+    if (alreadyPaid) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'DUPLICATE_PAYMENT_BLOCKED',
+        error: `Tagihan kontrak/tahapan ini sudah berstatus PAID (${alreadyPaid.orderId}). Pembayaran ganda diblokir.`,
+      };
+    }
+
+    return this.withLock(`xendit-order:${contractId}:${input.milestoneId || 'full'}`, async () => {
+      const orderId = `SB-XND-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const invRes = await createXenditInvoice(
+        {
+          externalId: orderId,
+          amount: amountCheck.amount,
+          payerEmail: actor.email,
+          payerName: actor.name,
+          description: `Setoran Dana Escrow SmartBuild — ${contractNumber} (${projectName})`,
+          successRedirectUrl: input.successRedirectUrl,
+        },
+        fetchImpl
+      );
+
+      if (!invRes.ok || !invRes.invoiceId || !invRes.invoiceUrl) {
+        this.appendAudit({
+          actorId: actor.userId,
+          actorName: actor.name,
+          actorRole: actor.role,
+          action: 'CREATE_XENDIT_INVOICE_FAILED',
+          orderId,
+          projectId,
+          milestoneId: input.milestoneId,
+          newStatus: 'UNPAID',
+          details: invRes.error || 'Gagal membuat Invoice Xendit.',
+        });
+        return {
+          ok: false,
+          httpStatus: invRes.httpStatus || 503,
+          code: invRes.code || 'XENDIT_ERROR',
+          error: invRes.error,
+        };
+      }
+
+      const escrowInfo = this.resolveEscrowAdapter().getInfo();
+      const nowIso = new Date().toISOString();
+      const txRecord: PaymentTransactionRecord = {
+        id: this.genId('ptx'),
+        orderId,
+        projectId,
+        projectName,
+        contractId,
+        milestoneId: input.milestoneId,
+        payerUserId: actor.userId,
+        payerName: actor.name,
+        payerEmail: actor.email,
+        beneficiaryUserId: input.beneficiaryUserId,
+        beneficiaryName: input.beneficiaryName,
+        amount: amountCheck.amount,
+        currency: 'IDR',
+        paymentMethod: 'XENDIT_INVOICE (VA / QRIS / E-Wallet)',
+        paymentProvider: 'XENDIT_INVOICE',
+        paymentStatus: 'PENDING',
+        custodyStatus: escrowInfo.enabled ? 'AWAITING_PROVIDER_CONFIRMATION' : 'NOT_CONFIGURED',
+        payoutStatus: 'NOT_REQUESTED',
+        xenditInvoiceId: invRes.invoiceId,
+        xenditInvoiceUrl: invRes.invoiceUrl,
+        xenditExternalId: orderId,
+        xenditRawStatus: invRes.status || 'PENDING',
+        snapRedirectUrl: invRes.invoiceUrl,
+        custodyHolderName: escrowInfo.custodyHolderLabel,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        idempotencyKey,
+      };
+
+      this.paymentTransactions.unshift(txRecord);
+      this.appendLedgerEntry({
+        orderId,
+        projectId,
+        contractId,
+        milestoneId: input.milestoneId,
+        entryType: 'PAYMENT_INITIATED',
+        amount: amountCheck.amount,
+        currency: 'IDR',
+        paymentStatus: 'PENDING',
+        custodyStatus: txRecord.custodyStatus,
+        payoutStatus: 'NOT_REQUESTED',
+        referenceId: invRes.invoiceId,
+        actorName: actor.name,
+        notes: `Invoice Xendit (${invRes.invoiceId}) dibuat. Menunggu pembayaran dari ${actor.name}.`,
+      });
+      this.recalculateEscrowAccount(projectId, projectName, contractId, input.contractTotalValue);
+      this.appendAudit({
+        actorId: actor.userId,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'CREATE_XENDIT_INVOICE',
+        orderId,
+        projectId,
+        milestoneId: input.milestoneId,
+        previousStatus: 'UNPAID',
+        newStatus: 'PENDING',
+        details: `Invoice Xendit ${invRes.invoiceId} (${orderId}) senilai Rp${amountCheck.amount.toLocaleString('id-ID')} dibuat.`,
+      });
+
+      await this.persistToAppsScriptIfConfigured();
+
+      return {
+        ok: true,
+        httpStatus: 200,
+        transaction: txRecord,
+        invoiceId: invRes.invoiceId,
+        invoiceUrl: invRes.invoiceUrl,
+      };
+    });
+  }
+
+  /**
+   * Processes and verifies official Xendit Invoice Webhook (POST /api/xendit/webhook).
+   * Verifies x-callback-token via timing-safe comparison.
+   */
+  public async processXenditWebhook(
+    payload: {
+      id?: string;
+      external_id?: string;
+      status?: string;
+      amount?: number | string;
+      paid_amount?: number | string;
+      payment_method?: string;
+      payment_channel?: string;
+      paid_at?: string;
+    },
+    callbackTokenHeader: string
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    result: 'PROCESSED' | 'DUPLICATE_IGNORED' | 'REJECTED';
+    reason?: string;
+    transaction?: PaymentTransactionRecord;
+  }> {
+    const nowIso = new Date().toISOString();
+    const cfg = getXenditRuntimeConfig();
+    const invoiceId = sanitizeText(payload.id, 100);
+    const externalId = sanitizeText(payload.external_id, 100);
+    const rawStatus = sanitizeText(payload.status, 40).toUpperCase();
+    const amountNum = Math.round(Number(payload.paid_amount ?? payload.amount ?? 0));
+    const paymentChannel = sanitizeText(
+      payload.payment_channel || payload.payment_method || 'XENDIT_INVOICE',
+      60
+    );
+    const idempotencyKey = `xnd:${externalId}:${invoiceId || 'noinv'}:${rawStatus}`;
+
+    // 1. Verify Xendit callback verification token
+    if (cfg.webhookToken) {
+      const tokenValid = verifyXenditCallbackToken(callbackTokenHeader, cfg.webhookToken);
+      if (!tokenValid) {
+        this.webhookEvents.unshift({
+          id: this.genId('whk'),
+          provider: 'XENDIT',
+          orderId: externalId || 'UNKNOWN',
+          transactionId: invoiceId,
+          transactionStatus: rawStatus || 'UNKNOWN',
+          grossAmount: String(amountNum),
+          signatureValid: false,
+          merchantValid: true,
+          idempotencyKey,
+          processingResult: 'REJECTED',
+          rejectionReason: 'INVALID_XENDIT_CALLBACK_TOKEN',
+          receivedAt: nowIso,
+        });
+        return {
+          ok: false,
+          httpStatus: 401,
+          result: 'REJECTED',
+          reason: 'Header x-callback-token Xendit tidak valid.',
+        };
+      }
+    }
+
+    // 2. Find authoritative order in server ledger
+    const existingTx = this.paymentTransactions.find(
+      (t) => t.orderId === externalId || (invoiceId && t.xenditInvoiceId === invoiceId)
+    );
+    if (!existingTx) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'XENDIT',
+        orderId: externalId || 'UNKNOWN',
+        transactionId: invoiceId,
+        transactionStatus: rawStatus,
+        grossAmount: String(amountNum),
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'REJECTED',
+        rejectionReason: 'ORDER_NOT_FOUND',
+        receivedAt: nowIso,
+      });
+      return {
+        ok: false,
+        httpStatus: 404,
+        result: 'REJECTED',
+        reason: `Invoice/Order ${externalId || invoiceId} tidak ditemukan di ledger server.`,
+      };
+    }
+
+    // 3. Validate amount matches server order
+    if (amountNum > 0 && amountNum !== existingTx.amount) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'XENDIT',
+        orderId: existingTx.orderId,
+        transactionId: invoiceId,
+        transactionStatus: rawStatus,
+        grossAmount: String(amountNum),
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'REJECTED',
+        rejectionReason: `AMOUNT_MISMATCH (expected ${existingTx.amount}, got ${amountNum})`,
+        receivedAt: nowIso,
+      });
+      return {
+        ok: false,
+        httpStatus: 400,
+        result: 'REJECTED',
+        reason: `Nominal webhook Xendit (${amountNum}) tidak cocok dengan nilai order server (${existingTx.amount}).`,
+      };
+    }
+
+    // 4. Idempotency check
+    if (this.processedWebhookKeys.has(idempotencyKey)) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'XENDIT',
+        orderId: existingTx.orderId,
+        transactionId: invoiceId,
+        transactionStatus: rawStatus,
+        grossAmount: String(amountNum),
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'DUPLICATE_IGNORED',
+        receivedAt: nowIso,
+      });
+      return {
+        ok: true,
+        httpStatus: 200,
+        result: 'DUPLICATE_IGNORED',
+        transaction: existingTx,
+      };
+    }
+
+    return this.withLock(`xendit-webhook:${existingTx.orderId}`, async () => {
+      const nextPaymentStatus = mapXenditInvoiceStatusToPaymentStatus(rawStatus);
+      const prevPaymentStatus = existingTx.paymentStatus;
+      const escrowAdapter = this.resolveEscrowAdapter();
+      const escrowInfo = escrowAdapter.getInfo();
+
+      let nextCustodyStatus: EscrowCustodyStatus = existingTx.custodyStatus;
+      let custodyRef = existingTx.custodyReference;
+      let heldAt = existingTx.heldAt;
+
+      if (nextPaymentStatus === 'PAID') {
+        if (escrowInfo.enabled) {
+          const holdCheck = await escrowAdapter.verifyCustodyHold({
+            orderId: existingTx.orderId,
+            projectId: existingTx.projectId,
+            contractId: existingTx.contractId,
+            amount: existingTx.amount,
+            midtransTransactionId: invoiceId || existingTx.xenditInvoiceId,
+          });
+          nextCustodyStatus = holdCheck.custodyStatus;
+          custodyRef = holdCheck.custodyReference;
+          heldAt = holdCheck.heldAt;
+        } else {
+          nextCustodyStatus = 'NOT_CONFIGURED';
+        }
+      }
+
+      existingTx.paymentStatus = nextPaymentStatus;
+      existingTx.custodyStatus = nextCustodyStatus;
+      existingTx.custodyReference = custodyRef;
+      existingTx.custodyHolderName = escrowInfo.custodyHolderLabel;
+      existingTx.xenditRawStatus = rawStatus;
+      existingTx.paymentMethod = paymentChannel.toUpperCase();
+      existingTx.updatedAt = nowIso;
+      if (nextPaymentStatus === 'PAID' && !existingTx.paidAt) {
+        existingTx.paidAt = payload.paid_at || nowIso;
+      }
+      if (heldAt) {
+        existingTx.heldAt = heldAt;
+      }
+
+      this.processedWebhookKeys.add(idempotencyKey);
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'XENDIT',
+        orderId: existingTx.orderId,
+        transactionId: invoiceId || existingTx.xenditInvoiceId,
+        transactionStatus: rawStatus,
+        grossAmount: String(amountNum || existingTx.amount),
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'PROCESSED',
+        receivedAt: nowIso,
+      });
+
+      if (nextPaymentStatus === 'PAID' && prevPaymentStatus !== 'PAID') {
+        this.appendLedgerEntry({
+          orderId: existingTx.orderId,
+          projectId: existingTx.projectId,
+          contractId: existingTx.contractId,
+          milestoneId: existingTx.milestoneId,
+          entryType:
+            nextCustodyStatus === 'HELD_CONFIRMED' ? 'CUSTODY_HOLD_CONFIRMED' : 'GATEWAY_SETTLED',
+          amount: existingTx.amount,
+          currency: 'IDR',
+          paymentStatus: 'PAID',
+          custodyStatus: nextCustodyStatus,
+          payoutStatus: existingTx.payoutStatus,
+          referenceId: invoiceId || existingTx.xenditInvoiceId || existingTx.orderId,
+          actorName: 'Xendit Webhook',
+          notes:
+            nextCustodyStatus === 'HELD_CONFIRMED'
+              ? `Pembayaran Xendit terkonfirmasi PAID dan dana ditahan (${custodyRef}) di ${escrowInfo.custodyHolderLabel}.`
+              : `Pembayaran Xendit terkonfirmasi PAID (${rawStatus}). Status custody: ${nextCustodyStatus}.`,
+        });
+      }
+
+      this.recalculateEscrowAccount(
+        existingTx.projectId,
+        existingTx.projectName,
+        existingTx.contractId
+      );
+
+      this.appendAudit({
+        actorId: 'webhook-xendit',
+        actorName: 'Xendit Webhook',
+        actorRole: 'SYSTEM',
+        action: 'XENDIT_WEBHOOK_PROCESSED',
+        orderId: existingTx.orderId,
+        projectId: existingTx.projectId,
+        previousStatus: prevPaymentStatus,
+        newStatus: `${nextPaymentStatus} / Custody:${nextCustodyStatus}`,
+        details: `Notifikasi Xendit (${rawStatus}) terverifikasi. PaymentStatus=${nextPaymentStatus}, CustodyStatus=${nextCustodyStatus}.`,
+      });
+
+      await this.persistToAppsScriptIfConfigured();
+
+      return {
+        ok: true,
+        httpStatus: 200,
+        result: 'PROCESSED',
+        transaction: existingTx,
+      };
+    });
+  }
+
+  /**
+   * Reconciles a Xendit Invoice directly against Xendit API (GET /api/xendit/status).
+   * Immediately updates paymentStatus & custodyStatus (HELD_CONFIRMED in Test Mode) when Xendit confirms PAID.
+   */
+  public async refreshOrderStatusFromXendit(
+    orderId: string,
+    fetchImpl: typeof fetch = fetch
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    error?: string;
+    transaction?: PaymentTransactionRecord;
+    xenditRawStatus?: string;
+  }> {
+    const cleanOrderId = sanitizeText(orderId, 100);
+    const existingTx = this.paymentTransactions.find(
+      (t) => t.orderId === cleanOrderId || t.xenditInvoiceId === cleanOrderId
+    );
+    if (!existingTx || !existingTx.xenditInvoiceId) {
+      return {
+        ok: false,
+        httpStatus: 404,
+        error: `Transaksi Xendit ${cleanOrderId} tidak ditemukan di server ledger.`,
+      };
+    }
+
+    const remote = await fetchXenditInvoiceStatus(existingTx.xenditInvoiceId, fetchImpl);
+    if (!remote.ok || !remote.data) {
+      return {
+        ok: true,
+        httpStatus: 200,
+        transaction: existingTx,
+        error: remote.error,
+      };
+    }
+
+    const mapped = mapXenditInvoiceStatusToPaymentStatus(remote.data.status);
+    const prev = existingTx.paymentStatus;
+    const nowIso = new Date().toISOString();
+
+    existingTx.paymentStatus = mapped;
+    existingTx.xenditRawStatus = remote.data.status;
+    if (remote.data.payment_channel || remote.data.payment_method) {
+      existingTx.paymentMethod = String(
+        remote.data.payment_channel || remote.data.payment_method
+      ).toUpperCase();
+    }
+    if (mapped === 'PAID' && !existingTx.paidAt) {
+      existingTx.paidAt = remote.data.paid_at || nowIso;
+    }
+    existingTx.updatedAt = nowIso;
+
+    const escrowAdapter = this.resolveEscrowAdapter();
+    const escrowInfo = escrowAdapter.getInfo();
+    if (mapped === 'PAID') {
+      if (escrowInfo.enabled && existingTx.custodyStatus !== 'HELD_CONFIRMED') {
+        const holdCheck = await escrowAdapter.verifyCustodyHold({
+          orderId: existingTx.orderId,
+          projectId: existingTx.projectId,
+          contractId: existingTx.contractId,
+          amount: existingTx.amount,
+          midtransTransactionId: existingTx.xenditInvoiceId,
+        });
+        existingTx.custodyStatus = holdCheck.custodyStatus;
+        existingTx.custodyReference = holdCheck.custodyReference;
+        existingTx.custodyHolderName = holdCheck.custodyHolderName;
+        existingTx.heldAt = holdCheck.heldAt;
+      } else if (!escrowInfo.enabled) {
+        existingTx.custodyStatus = 'NOT_CONFIGURED';
+      }
+    }
+
+    if (mapped !== prev) {
+      if (mapped === 'PAID') {
+        this.appendLedgerEntry({
+          orderId: existingTx.orderId,
+          projectId: existingTx.projectId,
+          contractId: existingTx.contractId,
+          milestoneId: existingTx.milestoneId,
+          entryType:
+            existingTx.custodyStatus === 'HELD_CONFIRMED'
+              ? 'CUSTODY_HOLD_CONFIRMED'
+              : 'GATEWAY_SETTLED',
+          amount: existingTx.amount,
+          currency: 'IDR',
+          paymentStatus: 'PAID',
+          custodyStatus: existingTx.custodyStatus,
+          payoutStatus: existingTx.payoutStatus,
+          referenceId: existingTx.xenditInvoiceId,
+          actorName: 'Xendit Status API',
+          notes: `Status Invoice Xendit terverifikasi ${remote.data.status}. Custody: ${existingTx.custodyStatus}.`,
+        });
+      }
+      this.recalculateEscrowAccount(
+        existingTx.projectId,
+        existingTx.projectName,
+        existingTx.contractId
+      );
+      this.appendAudit({
+        actorId: 'xendit-status-api',
+        actorName: 'Xendit Status Reconciler',
+        actorRole: 'SYSTEM',
+        action: 'XENDIT_STATUS_RECONCILED',
+        orderId: existingTx.orderId,
+        projectId: existingTx.projectId,
+        previousStatus: prev,
+        newStatus: `${mapped} / Custody:${existingTx.custodyStatus}`,
+        details: `Sinkronisasi Xendit API: status=${remote.data.status}.`,
+      });
+      await this.persistToAppsScriptIfConfigured();
+    }
+
+    return {
+      ok: true,
+      httpStatus: 200,
+      transaction: existingTx,
+      xenditRawStatus: remote.data.status,
+    };
+  }
+
+  /**
    * Registers an order directly in memory ONLY for unit/integration tests verifying webhook processing.
    * Not exposed via public HTTP endpoints.
    */
@@ -1046,6 +1618,7 @@ export class FinancialLedgerEngine {
       beneficiaryAccountHolder: string;
       depositorUserId?: string;
       depositorAccountNumber?: string;
+      retentionPercentage?: number;
     }
   ): Promise<{
     ok: boolean;
@@ -1170,11 +1743,17 @@ export class FinancialLedgerEngine {
         input.contractTotalValue
       );
 
+      const rawRetPct = Number(input.retentionPercentage ?? 0);
+      const retentionPercentage =
+        Number.isFinite(rawRetPct) && rawRetPct >= 0 && rawRetPct <= 20 ? rawRetPct : 0;
+      const retentionAmount = Math.round((amountCalc.amount * retentionPercentage) / 100);
+      const netReleaseAmount = Math.max(0, amountCalc.amount - retentionAmount);
+
       const nowIso = new Date().toISOString();
       const hasConfirmedCustody =
         escrowInfo.enabled &&
         account.custodyStatus === 'HELD_CONFIRMED' &&
-        account.confirmedHeldBalance >= amountCalc.amount;
+        account.confirmedHeldBalance >= netReleaseAmount;
 
       let status: EscrowReleaseRequestRecord['status'] = 'BLOCKED_ESCROW_NOT_CONFIGURED';
       let reason =
@@ -1184,7 +1763,7 @@ export class FinancialLedgerEngine {
         const providerRes = await escrowAdapter.submitReleaseInstruction({
           releaseRequestId: this.genId('rel'),
           custodyReference: account.custodyReference,
-          amount: amountCalc.amount,
+          amount: netReleaseAmount,
           milestoneId: input.milestoneId,
           beneficiaryBankName: input.beneficiaryBankName,
           beneficiaryAccountNumber: input.beneficiaryAccountNumber,
@@ -1208,6 +1787,9 @@ export class FinancialLedgerEngine {
         milestoneName: sanitizeText(input.milestoneName, 120),
         milestonePercentage: Number(input.milestonePercentage),
         amount: amountCalc.amount,
+        retentionPercentage,
+        retentionAmount,
+        netReleaseAmount,
         currency: 'IDR',
         contractorUserId: sanitizeText(input.contractorUserId, 64),
         contractorName: sanitizeText(input.contractorName, 120),
@@ -1354,14 +1936,18 @@ export class FinancialLedgerEngine {
       const uniqueReference = `SB-PAYOUT-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       const payoutCfg = getPayoutRuntimeConfig();
 
+      const disburseAmount = release.netReleaseAmount ?? release.amount;
+
       const providerResult = await executeContractorPayout(
         {
           uniqueReference,
-          amount: release.amount,
+          amount: disburseAmount,
           beneficiaryName: release.beneficiaryAccountHolder,
           beneficiaryBank: release.beneficiaryBankName,
           beneficiaryAccount: release.beneficiaryAccountNumber,
-          notes: `SmartBuild ${release.milestoneName} (${release.projectName})`,
+          notes: `SmartBuild ${release.milestoneName} (${release.projectName})${
+            release.retentionPercentage ? ` [Non-Retensi ${100 - release.retentionPercentage}%]` : ''
+          }`,
         },
         fetchImpl
       );
@@ -1376,10 +1962,10 @@ export class FinancialLedgerEngine {
         milestoneName: release.milestoneName,
         uniqueReference,
         providerName: payoutCfg.provider,
-        amount: release.amount,
+        amount: disburseAmount,
         adminFee: providerResult.adminFee,
         transferFee: providerResult.transferFee,
-        netAmount: Math.max(0, release.amount - providerResult.adminFee - providerResult.transferFee),
+        netAmount: Math.max(0, disburseAmount - providerResult.adminFee - providerResult.transferFee),
         currency: 'IDR',
         beneficiaryUserId: release.contractorUserId,
         beneficiaryBankName: release.beneficiaryBankName,

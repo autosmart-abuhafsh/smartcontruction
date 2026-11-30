@@ -3,6 +3,7 @@ import { getEscrowCustodyAdapter } from './escrowAdapter';
 import { globalFinancialLedger, FinancialLedgerEngine } from './ledgerStore';
 import { getMidtransPublicConfig } from './midtransClient';
 import { getPayoutRuntimeConfig } from './payoutAdapter';
+import { fetchXenditBalance, getXenditPublicConfig } from './xenditClient';
 import {
   checkRateLimit,
   sanitizeText,
@@ -100,6 +101,7 @@ export async function handleGetPaymentConfig(
   }
 
   const midtrans = getMidtransPublicConfig();
+  const xendit = getXenditPublicConfig();
   const escrow = getEscrowCustodyAdapter().getInfo();
   const payout = getPayoutRuntimeConfig();
 
@@ -107,6 +109,8 @@ export async function handleGetPaymentConfig(
     status: 200,
     body: {
       ok: true,
+      recommendedGateway: xendit.configured ? 'XENDIT' : midtrans.configured ? 'MIDTRANS' : 'XENDIT',
+      xendit,
       midtrans,
       escrow: {
         providerName: escrow.providerName,
@@ -357,6 +361,8 @@ export async function handleEscrowReleaseRequest(
     depositorAccountNumber: body.depositorAccountNumber
       ? String(body.depositorAccountNumber)
       : undefined,
+    retentionPercentage:
+      body.retentionPercentage !== undefined ? Number(body.retentionPercentage) : undefined,
   });
 
   return {
@@ -411,6 +417,170 @@ export async function handleEscrowPayout(
       code: result.code,
       error: result.error,
       payout: result.payout,
+    },
+  };
+}
+
+export async function handleCreateXenditInvoice(
+  req: GenericHttpRequest,
+  ledger: FinancialLedgerEngine = globalFinancialLedger,
+  fetchImpl: typeof fetch = fetch
+): Promise<GenericHttpResponse> {
+  if ((req.method || 'POST').toUpperCase() !== 'POST') {
+    return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+  }
+
+  const rl = checkRateLimit(`xendit-create:${getClientKey(req)}`, 20, 60_000);
+  if (!rl.allowed) {
+    return {
+      status: 429,
+      body: {
+        ok: false,
+        error: `Terlalu banyak permintaan pembayaran Xendit. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+      },
+    };
+  }
+
+  const actor = verifySessionToken(getHeader(req, 'authorization'));
+  if (!actor) {
+    return { status: 401, body: { ok: false, error: 'Sesi login tidak valid.' } };
+  }
+
+  await ledger.hydrateFromAppsScriptOnce();
+  const body = parseBody(req.body);
+
+  const result = await ledger.createXenditInvoiceOrder(
+    actor,
+    {
+      projectId: String(body.projectId || ''),
+      projectName: String(body.projectName || ''),
+      contractId: String(body.contractId || ''),
+      contractNumber: body.contractNumber ? String(body.contractNumber) : undefined,
+      contractTotalValue: Number(body.contractTotalValue || 0),
+      milestoneId: body.milestoneId ? String(body.milestoneId) : undefined,
+      milestonePercentage: body.milestonePercentage ? Number(body.milestonePercentage) : undefined,
+      requestedAmount:
+        body.requestedAmount !== undefined ? Number(body.requestedAmount) : undefined,
+      beneficiaryUserId: body.beneficiaryUserId ? String(body.beneficiaryUserId) : undefined,
+      beneficiaryName: body.beneficiaryName ? String(body.beneficiaryName) : undefined,
+      idempotencyKey: body.idempotencyKey ? String(body.idempotencyKey) : undefined,
+      successRedirectUrl: body.successRedirectUrl ? String(body.successRedirectUrl) : undefined,
+    },
+    fetchImpl
+  );
+
+  return {
+    status: result.httpStatus,
+    body: {
+      ok: result.ok,
+      code: result.code,
+      error: result.error,
+      orderId: result.transaction?.orderId,
+      invoiceId: result.invoiceId,
+      invoiceUrl: result.invoiceUrl,
+      transaction: result.transaction,
+    },
+  };
+}
+
+export async function handleXenditWebhook(
+  req: GenericHttpRequest,
+  ledger: FinancialLedgerEngine = globalFinancialLedger
+): Promise<GenericHttpResponse> {
+  if ((req.method || 'POST').toUpperCase() !== 'POST') {
+    return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+  }
+
+  const rl = checkRateLimit(`xendit-webhook:${getClientKey(req)}`, 120, 60_000);
+  if (!rl.allowed) {
+    return { status: 429, body: { ok: false, error: 'Rate limit exceeded' } };
+  }
+
+  await ledger.hydrateFromAppsScriptOnce();
+  const body = parseBody(req.body);
+  const callbackToken = getHeader(req, 'x-callback-token');
+
+  const result = await ledger.processXenditWebhook(
+    {
+      id: body.id ? String(body.id) : undefined,
+      external_id: body.external_id ? String(body.external_id) : undefined,
+      status: body.status ? String(body.status) : undefined,
+      amount: body.amount !== undefined ? Number(body.amount) : undefined,
+      paid_amount: body.paid_amount !== undefined ? Number(body.paid_amount) : undefined,
+      payment_method: body.payment_method ? String(body.payment_method) : undefined,
+      payment_channel: body.payment_channel ? String(body.payment_channel) : undefined,
+      paid_at: body.paid_at ? String(body.paid_at) : undefined,
+    },
+    callbackToken
+  );
+
+  return {
+    status: result.httpStatus,
+    body: {
+      ok: result.ok,
+      result: result.result,
+      reason: result.reason,
+      orderId: result.transaction?.orderId,
+      paymentStatus: result.transaction?.paymentStatus,
+      custodyStatus: result.transaction?.custodyStatus,
+    },
+  };
+}
+
+export async function handleXenditStatus(
+  req: GenericHttpRequest,
+  ledger: FinancialLedgerEngine = globalFinancialLedger,
+  fetchImpl: typeof fetch = fetch
+): Promise<GenericHttpResponse> {
+  if ((req.method || 'GET').toUpperCase() !== 'GET') {
+    return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+  }
+
+  const actor = verifySessionToken(getHeader(req, 'authorization'));
+  if (!actor) {
+    return { status: 401, body: { ok: false, error: 'Autentikasi diperlukan.' } };
+  }
+
+  const rawOrderId = req.query?.orderId || req.query?.invoiceId;
+  const orderId = Array.isArray(rawOrderId) ? String(rawOrderId[0] || '') : String(rawOrderId || '');
+  if (!orderId.trim()) {
+    return { status: 400, body: { ok: false, error: 'Parameter orderId wajib diisi.' } };
+  }
+
+  await ledger.hydrateFromAppsScriptOnce();
+  const result = await ledger.refreshOrderStatusFromXendit(orderId, fetchImpl);
+  return {
+    status: result.httpStatus,
+    body: {
+      ok: result.ok,
+      error: result.error,
+      xenditRawStatus: result.xenditRawStatus,
+      transaction: result.transaction,
+    },
+  };
+}
+
+export async function handleXenditBalance(
+  req: GenericHttpRequest,
+  fetchImpl: typeof fetch = fetch
+): Promise<GenericHttpResponse> {
+  if ((req.method || 'GET').toUpperCase() !== 'GET') {
+    return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+  }
+
+  const actor = verifySessionToken(getHeader(req, 'authorization'));
+  if (!actor) {
+    return { status: 401, body: { ok: false, error: 'Autentikasi diperlukan.' } };
+  }
+
+  const bal = await fetchXenditBalance(fetchImpl);
+  return {
+    status: bal.ok ? 200 : 503,
+    body: {
+      ok: bal.ok,
+      balance: bal.balance ?? 0,
+      environment: bal.environment || 'TEST_MODE',
+      error: bal.error,
     },
   };
 }

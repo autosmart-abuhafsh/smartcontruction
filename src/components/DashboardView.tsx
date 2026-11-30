@@ -131,7 +131,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     {
       label: 'Total Pembayaran Tercatat',
       value: formatRupiah(totalEscrowDeposited),
-      sub: 'Kelola pembayaran real via Midtrans Snap di menu Escrow',
+      sub: 'Kelola pembayaran real via Xendit Mode Tes / Midtrans di menu Escrow',
       icon: Wallet,
       accent: 'text-[#059669] dark:text-emerald-400',
     },
@@ -212,7 +212,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="px-3.5 py-2 text-xs font-bold bg-[#059669] hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Wallet className="w-3.5 h-3.5 shrink-0" />
-            <span>Bayar Dana Proyek (Midtrans Snap)</span>
+            <span>Bayar Dana Proyek (Xendit / Midtrans)</span>
           </button>
           <button
             type="button"
@@ -246,7 +246,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {primaryProject?.clientName || 'Citra Ayu Deswina Maharani'}
             </div>
             <div className="text-[11px] text-emerald-300 font-semibold mt-1">
-              Pembayaran Gateway: Midtrans Snap API
+              Pembayaran Gateway: Xendit Mode Tes / Midtrans
             </div>
           </div>
 
@@ -360,7 +360,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Klik tombol <strong>+ Input Proyek &amp; Kontrak Manual</strong> lalu lanjutkan{' '}
-                  <strong>Bayar Dana Proyek (Midtrans Snap)</strong> untuk memulai proyek baru secara manual.
+                  <strong>Bayar Dana Proyek (Xendit / Midtrans)</strong> untuk memulai proyek baru secara manual.
                 </p>
               </div>
             ) : (

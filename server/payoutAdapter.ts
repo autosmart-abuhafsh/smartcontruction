@@ -1,4 +1,5 @@
 import type { PayoutTransactionStatus } from '../src/types/smartbuild';
+import { createXenditPayoutV2, getXenditRuntimeConfig } from './xenditClient';
 
 export interface PayoutRuntimeConfig {
   provider: string;
@@ -28,8 +29,9 @@ export interface ExecutePayoutResult {
 }
 
 export function getPayoutRuntimeConfig(): PayoutRuntimeConfig {
-  const provider = (process.env.PAYOUT_PROVIDER || 'MIDTRANS_IRIS').trim() || 'MIDTRANS_IRIS';
-  const enabled = String(process.env.PAYOUT_PROVIDER_ENABLED || 'false').toLowerCase() === 'true';
+  const xenditCfg = getXenditRuntimeConfig();
+  const explicitProvider = (process.env.PAYOUT_PROVIDER || '').trim().toUpperCase();
+  const enabledFlag = String(process.env.PAYOUT_PROVIDER_ENABLED || 'false').toLowerCase() === 'true';
   const payoutApiKey = (process.env.PAYOUT_API_KEY || '').trim();
   const midtransServerKey = (process.env.MIDTRANS_SERVER_KEY || '').trim();
   const webhookSecret = (process.env.PAYOUT_WEBHOOK_SECRET || '').trim();
@@ -38,9 +40,39 @@ export function getPayoutRuntimeConfig(): PayoutRuntimeConfig {
   const keyCollisionWithMidtransServerKey =
     Boolean(payoutApiKey) && Boolean(midtransServerKey) && payoutApiKey === midtransServerKey;
 
+  // Xendit Test Mode (xnd_development_...) enables real Xendit Payouts v2 testing out-of-the-box
+  const useXenditTestMode =
+    xenditCfg.configured &&
+    xenditCfg.isTestMode &&
+    (!explicitProvider || explicitProvider.startsWith('XENDIT'));
+
+  if (useXenditTestMode && !keyCollisionWithMidtransServerKey) {
+    return {
+      provider: 'XENDIT_PAYOUTS_V2 (MODE TES)',
+      enabled: true,
+      apiKeyConfigured: true,
+      webhookSecretConfigured: Boolean(xenditCfg.webhookToken || webhookSecret),
+      sandboxMode: true,
+      keyCollisionWithMidtransServerKey: false,
+    };
+  }
+
+  // Xendit Live Payouts v2 requires explicit PAYOUT_PROVIDER_ENABLED=true
+  if (explicitProvider.startsWith('XENDIT') && xenditCfg.configured && !xenditCfg.isTestMode) {
+    return {
+      provider: 'XENDIT_PAYOUTS_V2 (LIVE)',
+      enabled: enabledFlag && Boolean(xenditCfg.payoutSecretKey),
+      apiKeyConfigured: Boolean(xenditCfg.payoutSecretKey),
+      webhookSecretConfigured: Boolean(xenditCfg.webhookToken || webhookSecret),
+      sandboxMode: false,
+      keyCollisionWithMidtransServerKey: false,
+    };
+  }
+
+  const provider = explicitProvider || 'MIDTRANS_IRIS';
   return {
     provider,
-    enabled: enabled && Boolean(payoutApiKey) && !keyCollisionWithMidtransServerKey,
+    enabled: enabledFlag && Boolean(payoutApiKey) && !keyCollisionWithMidtransServerKey,
     apiKeyConfigured: Boolean(payoutApiKey),
     webhookSecretConfigured: Boolean(webhookSecret),
     sandboxMode,
@@ -61,7 +93,7 @@ function mapIndonesianBankCode(bankName: string): string {
 }
 
 /**
- * Executes a real payout instruction via Midtrans Iris or configured payout provider.
+ * Executes a real payout instruction via Xendit Payouts v2 or Midtrans Iris.
  * Strictly refuses to use MIDTRANS_SERVER_KEY and NEVER fabricates a successful transfer
  * when the payout provider is disabled or unconfigured.
  */
@@ -80,7 +112,31 @@ export async function executeContractorPayout(
       adminFee: 0,
       transferFee: 0,
       error:
-        'Pelanggaran keamanan konfigurasi: PAYOUT_API_KEY tidak boleh sama dengan MIDTRANS_SERVER_KEY. Gunakan API Key khusus Midtrans Iris / mitra payout resmi.',
+        'Pelanggaran keamanan konfigurasi: PAYOUT_API_KEY tidak boleh sama dengan MIDTRANS_SERVER_KEY. Gunakan API Key khusus Midtrans Iris / Xendit Payout resmi.',
+    };
+  }
+
+  // Real Xendit Payouts v2 route (Mode Tes or explicitly enabled Live)
+  if (cfg.provider.startsWith('XENDIT') && cfg.enabled) {
+    const xenditRes = await createXenditPayoutV2(
+      {
+        referenceId: input.uniqueReference,
+        amount: input.amount,
+        bankName: input.beneficiaryBank,
+        accountHolderName: input.beneficiaryName,
+        accountNumber: input.beneficiaryAccount,
+        description: input.notes,
+      },
+      fetchImpl
+    );
+
+    return {
+      ok: xenditRes.ok,
+      status: xenditRes.status,
+      providerPayoutReference: xenditRes.payoutId || xenditRes.referenceId,
+      adminFee: 0,
+      transferFee: xenditRes.ok ? 2500 : 0,
+      error: xenditRes.error,
     };
   }
 
@@ -91,7 +147,7 @@ export async function executeContractorPayout(
       adminFee: 0,
       transferFee: 0,
       error:
-        'Layanan Payout otomatis belum aktif (PAYOUT_PROVIDER_ENABLED=false atau PAYOUT_API_KEY belum diisi). Aktivasi Midtrans Iris / mitra payout resmi diperlukan sebelum pencairan dana sungguhan dapat dijalankan.',
+        'Layanan Payout otomatis belum aktif. Untuk simulasi nyata hari ini, pasang XENDIT_SECRET_KEY Mode Tes (xnd_development_...) di server/Vercel, atau aktifkan Midtrans Iris resmi.',
     };
   }
 

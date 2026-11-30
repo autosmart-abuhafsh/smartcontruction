@@ -430,7 +430,7 @@ export interface PaymentTransactionRecord {
   amount: number;
   currency: 'IDR';
   paymentMethod: string;
-  paymentProvider: 'MIDTRANS_SNAP';
+  paymentProvider: 'MIDTRANS_SNAP' | 'XENDIT_INVOICE';
   paymentStatus: RealPaymentStatus;
   custodyStatus: EscrowCustodyStatus;
   payoutStatus: PayoutTransactionStatus;
@@ -439,6 +439,10 @@ export interface PaymentTransactionRecord {
   midtransFraudStatus?: string;
   snapToken?: string;
   snapRedirectUrl?: string;
+  xenditInvoiceId?: string;
+  xenditInvoiceUrl?: string;
+  xenditExternalId?: string;
+  xenditRawStatus?: string;
   custodyReference?: string;
   custodyHolderName: string;
   payoutReference?: string;
@@ -502,6 +506,9 @@ export interface EscrowReleaseRequestRecord {
   milestoneName: string;
   milestonePercentage: number;
   amount: number;
+  retentionPercentage?: number;
+  retentionAmount?: number;
+  netReleaseAmount?: number;
   currency: 'IDR';
   contractorUserId: string;
   contractorName: string;
@@ -560,7 +567,7 @@ export interface PayoutTransactionRecord {
 
 export interface WebhookEventRecord {
   id: string;
-  provider: 'MIDTRANS' | 'ESCROW_PROVIDER' | 'PAYOUT_PROVIDER';
+  provider: 'MIDTRANS' | 'XENDIT' | 'ESCROW_PROVIDER' | 'PAYOUT_PROVIDER';
   orderId: string;
   transactionId?: string;
   transactionStatus: string;
@@ -593,6 +600,9 @@ export interface EscrowProviderConfigRecord {
   midtransConfigured: boolean;
   midtransEnvironment: 'SANDBOX' | 'PRODUCTION';
   midtransMerchantIdMasked: string;
+  xenditConfigured?: boolean;
+  xenditEnvironment?: 'TEST_MODE' | 'LIVE';
+  xenditWebhookUrl?: string;
   escrowProviderName: string;
   escrowProviderStatus: EscrowProviderIntegrationStatus;
   escrowProviderEnabled: boolean;

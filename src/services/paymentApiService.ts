@@ -8,6 +8,15 @@ import type {
 
 export interface PaymentRuntimeConfigResponse {
   ok: boolean;
+  recommendedGateway?: 'XENDIT' | 'MIDTRANS';
+  xendit?: {
+    configured: boolean;
+    isTestMode: boolean;
+    environment: 'TEST_MODE' | 'LIVE_MODE';
+    publicKeyMasked?: string;
+    webhookNotificationUrl: string;
+    payoutReadyInTestMode?: boolean;
+  };
   midtrans: {
     configured: boolean;
     isProduction: boolean;
@@ -238,6 +247,7 @@ export async function createMilestoneReleaseRequestApi(
     beneficiaryAccountHolder: string;
     depositorUserId?: string;
     depositorAccountNumber?: string;
+    retentionPercentage?: number;
   }
 ): Promise<{
   ok: boolean;
@@ -315,6 +325,147 @@ export async function executeContractorPayoutApi(
     };
   } catch {
     return { ok: false, error: 'Gagal menghubungi endpoint /api/escrow/payout.' };
+  }
+}
+
+export async function createXenditInvoiceApi(
+  user: User,
+  payload: {
+    projectId: string;
+    projectName: string;
+    contractId: string;
+    contractNumber?: string;
+    contractTotalValue: number;
+    milestoneId?: string;
+    milestonePercentage?: number;
+    requestedAmount?: number;
+    beneficiaryUserId?: string;
+    beneficiaryName?: string;
+    successRedirectUrl?: string;
+  }
+): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+  orderId?: string;
+  invoiceId?: string;
+  invoiceUrl?: string;
+  transaction?: PaymentTransactionRecord;
+}> {
+  const token = await ensurePaymentSession(user);
+  if (!token) {
+    return {
+      ok: false,
+      code: 'SESSION_UNAVAILABLE',
+      error: 'Sesi backend tidak tersedia. Muat ulang halaman dan coba lagi.',
+    };
+  }
+  try {
+    const res = await fetch('/api/xendit/create-invoice', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      orderId?: string;
+      invoiceId?: string;
+      invoiceUrl?: string;
+      transaction?: PaymentTransactionRecord;
+    };
+    return {
+      ok: Boolean(res.ok && json.ok),
+      code: json.code,
+      error: json.error,
+      orderId: json.orderId,
+      invoiceId: json.invoiceId,
+      invoiceUrl: json.invoiceUrl,
+      transaction: json.transaction,
+    };
+  } catch {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Gagal terhubung ke endpoint backend /api/xendit/create-invoice.',
+    };
+  }
+}
+
+export async function checkXenditOrderStatusApi(
+  user: User,
+  orderId: string
+): Promise<{
+  ok: boolean;
+  error?: string;
+  xenditRawStatus?: string;
+  transaction?: PaymentTransactionRecord;
+}> {
+  const token = await ensurePaymentSession(user);
+  if (!token) {
+    return { ok: false, error: 'Sesi backend tidak tersedia.' };
+  }
+  try {
+    const res = await fetch(`/api/xendit/status?orderId=${encodeURIComponent(orderId)}`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      xenditRawStatus?: string;
+      transaction?: PaymentTransactionRecord;
+    };
+    return {
+      ok: Boolean(res.ok && json.ok),
+      error: json.error,
+      xenditRawStatus: json.xenditRawStatus,
+      transaction: json.transaction,
+    };
+  } catch {
+    return { ok: false, error: 'Gagal memeriksa status invoice Xendit dari server.' };
+  }
+}
+
+export async function fetchXenditBalanceApi(user: User): Promise<{
+  ok: boolean;
+  balance: number;
+  environment?: 'TEST_MODE' | 'LIVE_MODE';
+  error?: string;
+}> {
+  const token = await ensurePaymentSession(user);
+  if (!token) {
+    return { ok: false, balance: 0, error: 'Sesi backend tidak tersedia.' };
+  }
+  try {
+    const res = await fetch('/api/xendit/balance', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      balance?: number;
+      environment?: 'TEST_MODE' | 'LIVE_MODE';
+      error?: string;
+    };
+    return {
+      ok: Boolean(res.ok && json.ok),
+      balance: Number(json.balance) || 0,
+      environment: json.environment,
+      error: json.error,
+    };
+  } catch {
+    return { ok: false, balance: 0, error: 'Gagal mengambil saldo Xendit.' };
   }
 }
 

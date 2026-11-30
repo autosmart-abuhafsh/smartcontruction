@@ -6,12 +6,16 @@ import { fileURLToPath } from 'node:url';
 import {
   handleCreateMidtransTransaction,
   handleCreateSession,
+  handleCreateXenditInvoice,
   handleEscrowPayout,
   handleEscrowReleaseRequest,
   handleGetFinancialLedger,
   handleGetPaymentConfig,
   handleMidtransNotification,
   handleMidtransStatus,
+  handleXenditBalance,
+  handleXenditStatus,
+  handleXenditWebhook,
   GenericHttpRequest,
   GenericHttpResponse,
 } from './server/apiHandlers';
@@ -62,6 +66,22 @@ export function createApiApp() {
 
   app.get('/api/midtrans/status', async (req, res) => {
     sendGenericRes(res, await handleMidtransStatus(toGenericReq(req)));
+  });
+
+  app.post('/api/xendit/create-invoice', async (req, res) => {
+    sendGenericRes(res, await handleCreateXenditInvoice(toGenericReq(req)));
+  });
+
+  app.post('/api/xendit/webhook', async (req, res) => {
+    sendGenericRes(res, await handleXenditWebhook(toGenericReq(req)));
+  });
+
+  app.get('/api/xendit/status', async (req, res) => {
+    sendGenericRes(res, await handleXenditStatus(toGenericReq(req)));
+  });
+
+  app.get('/api/xendit/balance', async (req, res) => {
+    sendGenericRes(res, await handleXenditBalance(toGenericReq(req)));
   });
 
   app.post('/api/escrow/release-request', async (req, res) => {
