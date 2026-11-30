@@ -34,6 +34,7 @@ import {
   formatDateID,
   formatRupiah,
   generateUniqueId,
+  readAndCompressUploadedFile,
 } from '../utils/calculations';
 
 // Built-in SVG Data URLs for realistic Digital Evidence photo previews
@@ -99,10 +100,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   onProcessVerification,
   onResetStage3Simulation,
 }) => {
-  const [selectedProjectId, setSelectedProjectId] = useState(db.projects[0]?.id || 'prj-001');
+  const [selectedProjectId, setSelectedProjectId] = useState(db.projects[0]?.id || '');
   const [showReportModal, setShowReportModal] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<ProgressAttachment | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [isProcessingFiles, setIsProcessingFiles] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedProject =
@@ -110,9 +112,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const projectMilestones = db.contract_milestones.filter(
     (m) => m.projectId === selectedProject?.id
   );
-  const projectReports = db.progress_reports.filter(
-    (r) => r.projectId === selectedProject?.id
-  );
+  const projectReports = selectedProject
+    ? db.progress_reports.filter((r) => r.projectId === selectedProject.id)
+    : db.progress_reports;
 
   // Stage 3 specific helpers for interactive simulation
   const stage3Milestone = projectMilestones.find((m) => m.order === 3) || projectMilestones[2];
@@ -125,10 +127,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   // New Report & Digital Evidence Form
   const [milestoneId, setMilestoneId] = useState(
-    stage3Milestone?.id || projectMilestones[0]?.id || 'ms-003'
+    stage3Milestone?.id || projectMilestones[0]?.id || ''
   );
+  const [manualProjectName, setManualProjectName] = useState(
+    'Pembangunan Rumah di Gang Mahanggi Tenggarong'
+  );
+  const [manualMilestoneName, setManualMilestoneName] = useState('Tahap 1: Pondasi');
   const [submittedPercentage, setSubmittedPercentage] = useState<number>(100);
-  const [reportDate, setReportDate] = useState('2026-11-26');
+  const [reportDate, setReportDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [workDescription, setWorkDescription] = useState('');
   const [contractorNotes, setContractorNotes] = useState('');
   const [uploadedAttachments, setUploadedAttachments] = useState<ProgressAttachment[]>([]);
@@ -140,66 +146,64 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       projectMilestones.find((m) => m.status !== 'Selesai') ||
       projectMilestones[0];
     setMilestoneId(defaultMs?.id || '');
+    setManualProjectName(
+      selectedProject?.name || 'Pembangunan Rumah di Gang Mahanggi Tenggarong'
+    );
+    setManualMilestoneName(
+      defaultMs ? `Tahap ${defaultMs.order}: ${defaultMs.name}` : 'Tahap 1: Pondasi'
+    );
     setSubmittedPercentage(100);
-    setReportDate('2026-11-26');
+    setReportDate(new Date().toISOString().split('T')[0]);
     setWorkDescription(
-      defaultMs?.order === 3
-        ? 'Pemasangan dinding bata ringan, plesteran acian halus, serta instalasi rangka atap baja ringan dan penutup atap Rumah Gang Mahanggi telah selesai 100%.'
-        : `Penyelesaian pekerjaan tahapan ${defaultMs?.name || ''} sesuai gambar kerja DED.`
+      defaultMs
+        ? `Penyelesaian pekerjaan tahapan ${defaultMs.name} sesuai gambar kerja DED.`
+        : 'Penyelesaian pekerjaan tahapan konstruksi sesuai spesifikasi teknis & gambar kerja DED.'
     );
     setContractorNotes(
-      'Bukti digital (foto fisik lapangan & dokumen berita acara opname) terlampir untuk diverifikasi pengawas agar pembayaran otomatis dicairkan.'
+      'Bukti digital (foto fisik lapangan & dokumen berita acara opname) diunggah dari perangkat untuk diverifikasi dan disimpan otomatis ke database.'
     );
-    setUploadedAttachments([
-      {
-        id: generateUniqueId('att-sample'),
-        reportId: '',
-        fileName: `Foto_Bukti_${(defaultMs?.name || 'Lapangan').replace(/\s+/g, '_')}_100Persen.jpg`,
-        fileType: 'Foto Dokumentasi',
-        fileSize: '1.8 MB',
-        uploadedAt: '2026-11-26',
-        fileDataUrl: SAMPLE_EVIDENCE_STAGE3_SVG,
-        mimeType: 'image/svg+xml',
-        description: `Foto bukti penyelesaian fisik tahapan ${defaultMs?.name || ''} di lokasi Gang Mahanggi Tenggarong`,
-        uploadedBy: 'Muhajirin Kasim (Kontraktor)',
-      },
-    ]);
+    setUploadedAttachments([]);
     setFormError('');
     setShowReportModal(true);
   };
 
-  // Real File Upload Handler (from HP Camera / Gallery or PC)
-  const handleFileUploadChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  // Process FileList from <input type="file"> or drag-and-drop (HP Camera / Gallery or PC)
+  const processPickedFiles = async (files: FileList | File[]) => {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
-        const sizeKb = Math.max(1, Math.round(file.size / 1024));
-        const sizeLabel =
-          sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(2)} MB` : `${sizeKb} KB`;
-        const isImage = file.type.startsWith('image/');
-
-        const newAtt: ProgressAttachment = {
+    setIsProcessingFiles(true);
+    setFormError('');
+    try {
+      const processedList: ProgressAttachment[] = [];
+      for (const file of fileArray) {
+        const compressed = await readAndCompressUploadedFile(file);
+        processedList.push({
           id: generateUniqueId('att-upload'),
           reportId: '',
-          fileName: file.name,
-          fileType: isImage ? 'Foto Dokumentasi' : 'Dokumen Teknis',
-          fileSize: sizeLabel,
+          fileName: compressed.fileName,
+          fileType: compressed.fileType,
+          fileSize: compressed.fileSize,
           uploadedAt: new Date().toISOString().split('T')[0],
-          fileDataUrl: dataUrl,
-          mimeType: file.type || 'application/octet-stream',
-          description: `File bukti digital diunggah langsung dari perangkat (${file.name})`,
-          uploadedBy: `${currentUser.name} (Kontraktor / Pelapor)`,
-        };
+          fileDataUrl: compressed.fileDataUrl,
+          mimeType: compressed.mimeType,
+          description: `File bukti digital diunggah dari perangkat (${compressed.fileName})`,
+          uploadedBy: `${currentUser.name} (${currentUser.role === 'client' ? 'Pengguna Jasa' : 'Kontraktor'})`,
+        });
+      }
+      setUploadedAttachments((prev) => [...prev, ...processedList]);
+    } catch {
+      setFormError('Gagal membaca file dari perangkat. Silakan pilih ulang file foto atau PDF.');
+    } finally {
+      setIsProcessingFiles(false);
+    }
+  };
 
-        setUploadedAttachments((prev) => [...prev, newAtt]);
-      };
-      reader.readAsDataURL(file);
-    });
-
+  // Real File Upload Handler (from HP Camera / Gallery or PC)
+  const handleFileUploadChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await processPickedFiles(files);
     // Reset input so selecting the same file again works
     e.target.value = '';
   };
@@ -210,39 +214,52 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   const handleSaveReport = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!workDescription.trim() || !milestoneId) {
-      setFormError('Pilih tahapan pekerjaan dan isi deskripsi pekerjaan yang dilaksanakan.');
-      return;
-    }
     if (submittedPercentage <= 0 || submittedPercentage > 100) {
       setFormError('Persentase realisasi yang diajukan harus antara 1% hingga 100%.');
       return;
     }
     if (uploadedAttachments.length === 0) {
-      setFormError('Mohon unggah minimal 1 file Bukti Digital (Foto Dokumentasi atau Dokumen PDF).');
+      setFormError(
+        'Mohon klik tombol "Pilih File dari HP / PC" untuk mengunggah minimal 1 foto atau dokumen bukti.'
+      );
       return;
     }
-    const ms = projectMilestones.find((m) => m.id === milestoneId);
+
+    const ms = projectMilestones.find((m) => m.id === milestoneId) || projectMilestones[0];
+    const effectiveProjectName =
+      selectedProject?.name ||
+      manualProjectName.trim() ||
+      'Pembangunan Rumah di Gang Mahanggi Tenggarong';
+    const effectiveMilestoneName =
+      ms?.name || manualMilestoneName.replace(/^Tahap\s*\d+:\s*/i, '').trim() || 'Pondasi';
+    const effectiveDescription =
+      workDescription.trim() ||
+      `Penyelesaian pekerjaan tahapan ${effectiveMilestoneName} (Bukti terlampir: ${uploadedAttachments
+        .map((a) => a.fileName)
+        .join(', ')}).`;
+
     onSubmitProgressReport({
-      projectId: selectedProject.id,
-      projectName: selectedProject.name,
-      milestoneId,
-      milestoneName: ms?.name || 'Tahapan Konstruksi',
+      projectId: selectedProject?.id || 'AUTO_NEW_PROJECT',
+      projectName: effectiveProjectName,
+      milestoneId: ms?.id || 'AUTO_NEW_MILESTONE',
+      milestoneName: effectiveMilestoneName,
       targetPercentage: 100,
       submittedPercentage: Number(submittedPercentage),
       reportDate,
-      workDescription: workDescription.trim(),
+      workDescription: effectiveDescription,
       contractorNotes:
         contractorNotes.trim() || 'Bukti digital telah diunggah untuk pemeriksaan verifikator.',
       submittedBy: currentUser.name,
       verificationStatus: 'Menunggu pemeriksaan',
       attachments: uploadedAttachments,
       bimObjectIds: ms?.bimElementGroupId ? [ms.bimElementGroupId] : [],
-      isDemo: true,
+      isDemo: false,
     });
     setShowReportModal(false);
     setFeedback(
-      `Bukti Digital (${uploadedAttachments.length} file) & Laporan Progres tahapan "${ms?.name}" (${submittedPercentage}%) berhasil dikirim! Silakan klik "Setujui Verifikasi" untuk mencairkan dana otomatis.`
+      `BERHASIL DIUPLOAD & DISIMPAN KE DATABASE (APPS SCRIPT): ${uploadedAttachments.length} file bukti digital (${uploadedAttachments
+        .map((a) => a.fileName)
+        .join(', ')}) untuk tahapan "${effectiveMilestoneName}" (${submittedPercentage}%) telah tersimpan otomatis!`
     );
   };
 
@@ -261,23 +278,25 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto min-w-0">
-          <select
-            aria-label="Pilih proyek untuk progres"
-            value={selectedProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="w-full sm:w-auto max-w-full min-w-0 truncate px-3 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-          >
-            {db.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.code} - {p.name} ({p.overallProgress}%)
-              </option>
-            ))}
-          </select>
+          {db.projects.length > 0 && (
+            <select
+              aria-label="Pilih proyek untuk progres"
+              value={selectedProject?.id || ''}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="w-full sm:w-auto max-w-full min-w-0 truncate px-3 py-2 text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+            >
+              {db.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} - {p.name} ({p.overallProgress}%)
+                </option>
+              ))}
+            </select>
+          )}
 
           <button
             type="button"
             onClick={() => openReportFormForMilestone(stage3Milestone?.id)}
-            className="w-full sm:w-auto px-4 py-2 bg-[#1264F4] hover:bg-blue-700 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm"
+            className="w-full sm:w-auto px-4 py-2 bg-[#1264F4] hover:bg-blue-700 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm cursor-pointer"
           >
             <Upload className="w-4 h-4 shrink-0" />
             <span className="truncate">Upload Bukti Digital Kontraktor</span>
@@ -864,27 +883,69 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             )}
 
             <form onSubmit={handleSaveReport} className="space-y-4 text-xs">
-              <div>
-                <label
-                  htmlFor="rep-ms"
-                  className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
-                >
-                  Pilih Tahapan Pekerjaan ({selectedProject?.name})
-                </label>
-                <select
-                  id="rep-ms"
-                  value={milestoneId}
-                  onChange={(e) => setMilestoneId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
-                >
-                  {projectMilestones.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      Tahap {m.order}: {m.name} (Bobot {m.weightPercentage}% /{' '}
-                      {formatRupiah(m.nominalValue)} - Saat ini {m.realizedProgress}%)
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {projectMilestones.length > 0 ? (
+                <div>
+                  <label
+                    htmlFor="rep-ms"
+                    className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Pilih Tahapan Pekerjaan ({selectedProject?.name})
+                  </label>
+                  <select
+                    id="rep-ms"
+                    value={milestoneId}
+                    onChange={(e) => setMilestoneId(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  >
+                    {projectMilestones.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        Tahap {m.order}: {m.name} (Bobot {m.weightPercentage}% /{' '}
+                        {formatRupiah(m.nominalValue)} - Saat ini {m.realizedProgress}%)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                  <div>
+                    <label
+                      htmlFor="rep-manual-prj"
+                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Nama Proyek (Input Manual)
+                    </label>
+                    <input
+                      id="rep-manual-prj"
+                      type="text"
+                      value={manualProjectName}
+                      onChange={(e) => setManualProjectName(e.target.value)}
+                      placeholder="Contoh: Pembangunan Rumah di Gang Mahanggi"
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="rep-manual-ms"
+                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Pilih Tahapan Pekerjaan
+                    </label>
+                    <select
+                      id="rep-manual-ms"
+                      value={manualMilestoneName}
+                      onChange={(e) => setManualMilestoneName(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                    >
+                      <option value="Tahap 1: Pondasi">Tahap 1: Pondasi (Bobot 25%)</option>
+                      <option value="Tahap 2: Struktur">Tahap 2: Struktur (Bobot 30%)</option>
+                      <option value="Tahap 3: Dinding dan Atap">
+                        Tahap 3: Dinding dan Atap (Bobot 25%)
+                      </option>
+                      <option value="Tahap 4: Finishing">Tahap 4: Finishing (Bobot 20%)</option>
+                    </select>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
@@ -921,8 +982,21 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 </div>
               </div>
 
-              {/* REAL FILE UPLOAD DROPZONE FOR DIGITAL EVIDENCE */}
-              <div className="p-4 rounded-xl border-2 border-dashed border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-blue-950/20 space-y-3">
+              {/* REAL FILE UPLOAD DROPZONE FOR DIGITAL EVIDENCE (HP & KOMPUTER) */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    void processPickedFiles(e.dataTransfer.files);
+                  }
+                }}
+                className="p-4 rounded-xl border-2 border-dashed border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-blue-950/20 space-y-3"
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <div>
                     <div className="font-bold text-[#071D49] dark:text-white flex items-center gap-1.5">
@@ -930,34 +1004,37 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       <span>Upload File Bukti Digital (Foto Lapangan / PDF / Dokumen)</span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Pilih file foto atau dokumen langsung dari HP atau Komputer Anda.
+                      Pilih file foto atau dokumen langsung dari HP atau Komputer Anda (otomatis
+                      dikompresi &amp; disimpan ke database Google Apps Script).
                     </p>
                   </div>
 
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
-                    onChange={handleFileUploadChange}
-                    className="hidden"
-                    id="digital-evidence-file-input"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-3.5 py-2 rounded-lg bg-[#1264F4] hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-1.5 shrink-0 shadow-xs"
+                  <label
+                    htmlFor="digital-evidence-file-input"
+                    className="px-3.5 py-2 rounded-lg bg-[#1264F4] hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-1.5 shrink-0 shadow-xs cursor-pointer"
                   >
                     <Camera className="w-3.5 h-3.5" />
-                    <span>Pilih File dari HP / PC</span>
-                  </button>
+                    <span>{isProcessingFiles ? 'Memproses...' : 'Pilih File dari HP / PC'}</span>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp"
+                      onChange={handleFileUploadChange}
+                      className="sr-only"
+                      id="digital-evidence-file-input"
+                    />
+                  </label>
                 </div>
 
                 {/* List of attached files with thumbnail previews */}
-                {uploadedAttachments.length > 0 && (
+                {uploadedAttachments.length > 0 ? (
                   <div className="space-y-2 pt-2 border-t border-blue-200/60 dark:border-blue-800/60">
-                    <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                      File Siap Dikirim ({uploadedAttachments.length} File):
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      <span>File Siap Dikirim ({uploadedAttachments.length} File):</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                        ✓ Siap Disimpan ke Apps Script
+                      </span>
                     </div>
                     <div className="space-y-1.5">
                       {uploadedAttachments.map((att) => (
@@ -982,7 +1059,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                                 {att.fileName}
                               </div>
                               <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                {att.fileType} · {att.fileSize}
+                                {att.fileType} · {att.fileSize} · Tersimpan di Memori &amp; Siap
+                                Sinkron Cloud
                               </div>
                             </div>
                           </div>
@@ -997,6 +1075,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         </div>
                       ))}
                     </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-blue-200/70 dark:border-blue-800/60 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+                    <span>
+                      Belum ada file dipilih. Klik tombol <strong>Pilih File dari HP / PC</strong>{' '}
+                      di atas atau tarik file foto/PDF ke kotak ini.
+                    </span>
                   </div>
                 )}
               </div>
@@ -1045,7 +1130,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-[#1264F4] text-white font-semibold hover:bg-blue-700 flex items-center gap-1.5"
+                  disabled={isProcessingFiles}
+                  className="px-4 py-2 rounded-lg bg-[#1264F4] text-white font-semibold hover:bg-blue-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>Kirim Bukti Digital &amp; Ajukan Verifikasi</span>
@@ -2400,97 +2486,7 @@ interface AdminVerificationDocumentItem {
   linkedVerificationId?: string;
 }
 
-const INITIAL_ADMIN_VERIFICATION_DOCS: AdminVerificationDocumentItem[] = [
-  {
-    id: 'adm-doc-1',
-    fileName: 'pondasi_aula_k350_final.jpg',
-    stageLabel: '2. Pondasi',
-    projectName: 'Pembangunan Gedung Aula',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-09-15 16:40 WIB',
-    technicalStatus: 'Diterima',
-    adminStatus: 'Dokumen Lengkap & Valid',
-  },
-  {
-    id: 'adm-doc-2',
-    fileName: 'laporan_uji_tekan_pondasi_aula.pdf',
-    stageLabel: '2. Pondasi',
-    projectName: 'Pembangunan Gedung Aula',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-09-16 09:20 WIB',
-    technicalStatus: 'Diterima',
-    adminStatus: 'Dokumen Lengkap & Valid',
-  },
-  {
-    id: 'adm-doc-3',
-    fileName: 'struktur_baja_wf_aula.jpg',
-    stageLabel: '3. Struktur',
-    projectName: 'Pembangunan Gedung Aula',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-10-29 17:10 WIB',
-    technicalStatus: 'Diterima',
-    adminStatus: 'Dokumen Lengkap & Valid',
-  },
-  {
-    id: 'adm-doc-4',
-    fileName: 'ba_struktur_dan_ndt_aula.pdf',
-    stageLabel: '3. Struktur',
-    projectName: 'Pembangunan Gedung Aula',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-10-30 10:05 WIB',
-    technicalStatus: 'Diterima',
-    adminStatus: 'Dokumen Lengkap & Valid',
-  },
-  {
-    id: 'adm-doc-5',
-    fileName: 'fasad_kaca_kantor_pusat.png',
-    stageLabel: '4. Dinding Partisi & Fasad',
-    projectName: 'Renovasi Kantor Pusat',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-11-22 15:30 WIB',
-    technicalStatus: 'Menunggu pemeriksaan',
-    adminStatus: 'Menunggu Verifikasi',
-  },
-  {
-    id: 'adm-doc-6',
-    fileName: 'uji_sealant_fasad_kantor.pdf',
-    stageLabel: '5. Plafon & Atap Kanopi',
-    projectName: 'Renovasi Kantor Pusat',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-11-23 11:00 WIB',
-    technicalStatus: 'Menunggu pemeriksaan',
-    adminStatus: 'Menunggu Verifikasi',
-  },
-  {
-    id: 'adm-doc-7',
-    fileName: 'bast_pho_rumah_tinggal.pdf',
-    stageLabel: '8. Pemeriksaan Akhir',
-    projectName: 'Pembangunan Rumah di Gang Mahanggi Tenggarong',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-10-12 14:00 WIB',
-    technicalStatus: 'Diterima',
-    adminStatus: 'Dokumen Lengkap & Valid',
-  },
-  {
-    id: 'adm-doc-8',
-    fileName: 'dinding_bata_dan_rangka_atap_mahanggi.jpg',
-    stageLabel: '3. Dinding dan Atap',
-    projectName: 'Pembangunan Rumah di Gang Mahanggi Tenggarong',
-    uploaderName: 'Muhajirin Kasim',
-    uploaderOrg: 'Muhajirin Kasim Konstruksi',
-    uploadedAt: '2026-11-25 14:30 WIB',
-    technicalStatus: 'Menunggu pemeriksaan',
-    adminStatus: 'Menunggu Verifikasi',
-    linkedVerificationId: 'ver-003',
-  },
-];
+const INITIAL_ADMIN_VERIFICATION_DOCS: AdminVerificationDocumentItem[] = [];
 
 interface VerificationViewProps {
   db: SmartBuildDatabase;
@@ -2509,9 +2505,15 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
   currentUser,
   onProcessVerification,
 }) => {
-  const [adminDocs, setAdminDocs] = useState<AdminVerificationDocumentItem[]>(
-    INITIAL_ADMIN_VERIFICATION_DOCS
-  );
+  const [adminStatusOverrides, setAdminStatusOverrides] = useState<
+    Record<
+      string,
+      {
+        technicalStatus: AdminVerificationDocumentItem['technicalStatus'];
+        adminStatus: AdminVerificationDocumentItem['adminStatus'];
+      }
+    >
+  >({});
   const [selectedVer, setSelectedVer] = useState<VerificationRecord | null>(null);
   const [approvedPctInput, setApprovedPctInput] = useState<number>(100);
   const [notesInput, setNotesInput] = useState<string>('');
@@ -2519,6 +2521,35 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<AdminVerificationDocumentItem | null>(null);
+
+  // Derive live administrative verification documents from uploaded progress reports & attachments
+  const adminDocs: AdminVerificationDocumentItem[] = [
+    ...INITIAL_ADMIN_VERIFICATION_DOCS,
+    ...db.progress_reports.flatMap((rep) => {
+      const linkedVer = db.verifications.find((v) => v.reportId === rep.id);
+      return rep.attachments.map((att) => {
+        const override = adminStatusOverrides[att.id];
+        const isApproved =
+          rep.verificationStatus === 'Disetujui' || linkedVer?.status === 'Disetujui';
+        return {
+          id: att.id,
+          fileName: att.fileName,
+          stageLabel: rep.milestoneName,
+          projectName: rep.projectName,
+          uploaderName: rep.submittedBy,
+          uploaderOrg: 'Kontraktor / Pelapor',
+          uploadedAt: att.uploadedAt || rep.reportDate,
+          technicalStatus:
+            override?.technicalStatus ||
+            (isApproved ? 'Diterima' : 'Menunggu pemeriksaan'),
+          adminStatus:
+            override?.adminStatus ||
+            (isApproved ? 'Dokumen Lengkap & Valid' : 'Menunggu Verifikasi'),
+          linkedVerificationId: linkedVer?.id,
+        };
+      });
+    }),
+  ];
 
   const canVerify = canPerformAction(currentUser.role, 'verify_progress');
 
@@ -2535,18 +2566,14 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
     docItem: AdminVerificationDocumentItem,
     nextAdminStatus: 'Dokumen Lengkap & Valid' | 'Perlu Revisi Dokumen'
   ) => {
-    setAdminDocs((prev) =>
-      prev.map((d) =>
-        d.id === docItem.id
-          ? {
-              ...d,
-              adminStatus: nextAdminStatus,
-              technicalStatus:
-                nextAdminStatus === 'Dokumen Lengkap & Valid' ? 'Diterima' : d.technicalStatus,
-            }
-          : d
-      )
-    );
+    setAdminStatusOverrides((prev) => ({
+      ...prev,
+      [docItem.id]: {
+        adminStatus: nextAdminStatus,
+        technicalStatus:
+          nextAdminStatus === 'Dokumen Lengkap & Valid' ? 'Diterima' : docItem.technicalStatus,
+      },
+    }));
     setFeedback(
       nextAdminStatus === 'Dokumen Lengkap & Valid'
         ? `Berkas "${docItem.fileName}" (${docItem.stageLabel}) telah divalidasi: Dokumen Lengkap & Valid.`
@@ -2570,20 +2597,6 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
       notesInput.trim() || `Keputusan verifikasi: ${decisionStatus}`,
       bimCheckedInput
     );
-
-    if (decisionStatus === 'Disetujui') {
-      setAdminDocs((prev) =>
-        prev.map((d) =>
-          d.linkedVerificationId === selectedVer.id
-            ? {
-                ...d,
-                technicalStatus: 'Diterima',
-                adminStatus: 'Dokumen Lengkap & Valid',
-              }
-            : d
-        )
-      );
-    }
 
     setFeedback(
       `Verifikasi "${selectedVer.milestoneName}" (${selectedVer.projectName}) diperbarui menjadi "${decisionStatus}".${

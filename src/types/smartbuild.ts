@@ -101,8 +101,8 @@ export interface Project {
   targetEndDate: string;
   status: ProjectStatus;
   overallProgress: number;
-  documents: { id: string; title: string; type: string; uploadedAt: string; size: string }[];
-  photos: { id: string; caption: string; stage: string; uploadedAt: string }[];
+  documents: { id: string; title: string; type: string; uploadedAt: string; size: string; fileDataUrl?: string }[];
+  photos: { id: string; caption: string; stage: string; uploadedAt: string; fileDataUrl?: string }[];
   isDemo: boolean;
 }
 
@@ -245,6 +245,27 @@ export interface BimModel {
   elements: BimObjectElement[];
 }
 
+export interface EscrowDepositRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  contractId: string;
+  depositorName: string;
+  depositorRole: string;
+  amount: number;
+  paymentMethod: string;
+  sourceBank: string;
+  sourceAccountNumber: string;
+  escrowVaultAddress: string;
+  depositDate: string;
+  notes: string;
+  proofFileName?: string;
+  proofFileSize?: string;
+  proofDataUrl?: string;
+  txHash: string;
+  status: 'Terkunci di Escrow' | 'Terverifikasi' | 'Dicairkan';
+}
+
 export interface SmartContractConfig {
   id: string;
   projectId: string;
@@ -258,6 +279,10 @@ export interface SmartContractConfig {
   beneficiaryName?: string;
   beneficiaryBank?: string;
   beneficiaryAccountNumber?: string;
+  escrowTotalDeposited?: number;
+  escrowLockedBalance?: number;
+  escrowReleasedAmount?: number;
+  escrowDeposits?: EscrowDepositRecord[];
   lastTxHash: string;
   executionLogs: {
     id: string;
@@ -309,8 +334,12 @@ export interface TransactionRecord {
   sender: string;
   receiver: string;
   nominal: number;
-  paymentMethod: 'Simulasi Smart Contract Escrow (DEMO)' | 'Simulasi Transfer Bank Virtual (DEMO)';
-  status: 'Berhasil (DEMO)' | 'Diproses (DEMO)' | 'Gagal (DEMO)';
+  paymentMethod:
+    | 'Simulasi Smart Contract Escrow (DEMO)'
+    | 'Simulasi Transfer Bank Virtual (DEMO)'
+    | 'Setoran Escrow Smart Contract'
+    | 'Pencairan Smart Contract Escrow';
+  status: 'Berhasil (DEMO)' | 'Diproses (DEMO)' | 'Gagal (DEMO)' | 'Berhasil' | 'Diproses' | 'Gagal';
   txHash: string;
   isDemo: boolean;
 }

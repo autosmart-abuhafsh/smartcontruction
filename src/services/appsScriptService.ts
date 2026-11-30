@@ -10,7 +10,7 @@ export interface AppsScriptConfig {
   envVarName?: string;
 }
 
-const CLOUD_MIRROR_STORAGE_KEY = 'smartbuild_cloud_mirror_db_v3';
+const CLOUD_MIRROR_STORAGE_KEY = 'smartbuild_cloud_mirror_db_v4_manual';
 
 export function isValidAppsScriptUrl(url: string): boolean {
   const trimmed = (url || '').trim();
@@ -160,27 +160,59 @@ async function fetchWithTimeout(
 }
 
 /**
- * Strips oversized inline base64/SVG data URLs (> 1,500 chars) before sending
+ * Strips oversized inline base64/SVG data URLs (> 32,000 chars) before sending
  * to Google Sheets so no cell ever exceeds Google Sheets' 50,000-char limit
- * and mobile sync stays < 20 KB and fast.
+ * while preserving compressed photos & evidence files uploaded from HP/PC.
  */
 export function prepareDatabaseForCloudSync(
   database: SmartBuildDatabase
 ): SmartBuildDatabase {
+  const MAX_DATA_URL_CHARS = 32000;
   return {
     ...database,
+    projects: (database.projects || []).map((proj) => ({
+      ...proj,
+      documents: (proj.documents || []).map((doc) => ({
+        ...doc,
+        fileDataUrl:
+          doc.fileDataUrl && doc.fileDataUrl.length > MAX_DATA_URL_CHARS
+            ? undefined
+            : doc.fileDataUrl,
+      })),
+      photos: (proj.photos || []).map((ph) => ({
+        ...ph,
+        fileDataUrl:
+          ph.fileDataUrl && ph.fileDataUrl.length > MAX_DATA_URL_CHARS
+            ? undefined
+            : ph.fileDataUrl,
+      })),
+    })),
     progress_reports: (database.progress_reports || []).map((rep) => ({
       ...rep,
       attachments: (rep.attachments || []).map((att) => ({
         ...att,
         fileDataUrl:
-          att.fileDataUrl && att.fileDataUrl.length > 1500 ? undefined : att.fileDataUrl,
+          att.fileDataUrl && att.fileDataUrl.length > MAX_DATA_URL_CHARS
+            ? undefined
+            : att.fileDataUrl,
       })),
     })),
     progress_attachments: (database.progress_attachments || []).map((att) => ({
       ...att,
       fileDataUrl:
-        att.fileDataUrl && att.fileDataUrl.length > 1500 ? undefined : att.fileDataUrl,
+        att.fileDataUrl && att.fileDataUrl.length > MAX_DATA_URL_CHARS
+          ? undefined
+          : att.fileDataUrl,
+    })),
+    smart_contracts: (database.smart_contracts || []).map((sc) => ({
+      ...sc,
+      escrowDeposits: (sc.escrowDeposits || []).map((dep) => ({
+        ...dep,
+        proofDataUrl:
+          dep.proofDataUrl && dep.proofDataUrl.length > MAX_DATA_URL_CHARS
+            ? undefined
+            : dep.proofDataUrl,
+      })),
     })),
   };
 }

@@ -3,8 +3,10 @@ import {
   MenuId,
   PaymentSchedule,
   PaymentStatus,
+  ProgressAttachment,
   Project,
   SmartBuildDatabase,
+  SmartContractConfig,
   UserRole,
   VerificationStatus,
 } from '../types/smartbuild';
@@ -132,6 +134,7 @@ export type AppAction =
   | 'verify_progress'
   | 'approve_payment_release'
   | 'execute_payment'
+  | 'deposit_escrow'
   | 'manage_users'
   | 'manage_system_settings';
 
@@ -144,10 +147,11 @@ export function canPerformAction(role: UserRole, action: AppAction): boolean {
     case 'approve_contract_client':
     case 'approve_payment_release':
     case 'execute_payment':
-      return role === 'super_admin' || role === 'client';
+    case 'deposit_escrow':
+      return role === 'super_admin' || role === 'client' || role === 'contractor';
     case 'approve_contract_contractor':
     case 'submit_progress':
-      return role === 'super_admin' || role === 'contractor';
+      return role === 'super_admin' || role === 'contractor' || role === 'client';
     case 'verify_progress':
       return role === 'super_admin' || role === 'verifikator' || role === 'client';
     case 'manage_users':
@@ -233,6 +237,42 @@ export function evaluateSmartContractPaymentTrigger(
     return 'Belum memenuhi syarat';
   }
   return currentPaymentStatus;
+}
+
+export interface EscrowSummaryMetrics {
+  totalDeposited: number;
+  totalReleased: number;
+  lockedBalance: number;
+  depositsCount: number;
+}
+
+export function calculateEscrowSummary(
+  smartContract?: SmartContractConfig | null,
+  paymentSchedules: PaymentSchedule[] = []
+): EscrowSummaryMetrics {
+  const deposits = Array.isArray(smartContract?.escrowDeposits)
+    ? smartContract!.escrowDeposits!
+    : [];
+  const sumFromDeposits = deposits.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+  const totalDeposited = Math.max(
+    Number(smartContract?.escrowTotalDeposited) || 0,
+    sumFromDeposits
+  );
+  const paidSchedulesTotal = paymentSchedules
+    .filter((s) => s.status === 'Berhasil')
+    .reduce((sum, s) => sum + (Number(s.nominal) || 0), 0);
+  const totalReleased = Math.max(
+    Number(smartContract?.escrowReleasedAmount) || 0,
+    paidSchedulesTotal
+  );
+  const lockedBalance = Math.max(0, totalDeposited - totalReleased);
+
+  return {
+    totalDeposited,
+    totalReleased,
+    lockedBalance,
+    depositsCount: deposits.length,
+  };
 }
 
 export interface DashboardMetrics {
@@ -338,6 +378,105 @@ export function generateNextTransactionId(
   return candidate;
 }
 
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '12 KB';
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/**
+ * Reads an uploaded file from HP or Komputer and produces a compact dataURL
+ * (< 28 KB) so it never exceeds localStorage or Google Sheets' 45,000-char cell limit.
+ */
+export async function readAndCompressUploadedFile(file: File): Promise<{
+  fileName: string;
+  fileSize: string;
+  mimeType: string;
+  fileType: 'Foto Dokumentasi' | 'Dokumen Teknis' | 'Data Lapangan';
+  fileDataUrl: string;
+}> {
+  const fileName = file.name || `Bukti_Data_${Date.now()}.jpg`;
+  const fileSize = formatFileSize(file.size);
+  const mimeType = file.type || 'application/octet-stream';
+  const isImage =
+    mimeType.startsWith('image/') ||
+    /\.(jpg|jpeg|png|webp|gif|bmp|heic)$/i.test(fileName);
+  const fileType: 'Foto Dokumentasi' | 'Dokumen Teknis' | 'Data Lapangan' = isImage
+    ? 'Foto Dokumentasi'
+    : /\.(xls|xlsx|csv)$/i.test(fileName)
+      ? 'Data Lapangan'
+      : 'Dokumen Teknis';
+
+  const rawDataUrl = await new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      resolve(typeof reader.result === 'string' ? reader.result : '');
+    };
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+
+  if (isImage && rawDataUrl && typeof document !== 'undefined') {
+    try {
+      const compressed = await new Promise<string>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 420;
+          let width = img.width || 420;
+          let height = img.height || 300;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, width);
+          canvas.height = Math.max(1, height);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            let quality = 0.55;
+            let jpegUrl = canvas.toDataURL('image/jpeg', quality);
+            while (jpegUrl.length > 26000 && quality > 0.25) {
+              quality -= 0.1;
+              jpegUrl = canvas.toDataURL('image/jpeg', quality);
+            }
+            resolve(jpegUrl);
+          } else {
+            resolve(rawDataUrl.length <= 28000 ? rawDataUrl : '');
+          }
+        };
+        img.onerror = () => resolve(rawDataUrl.length <= 28000 ? rawDataUrl : '');
+        img.src = rawDataUrl;
+      });
+      if (compressed) {
+        return { fileName, fileSize, mimeType: 'image/jpeg', fileType, fileDataUrl: compressed };
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  if (rawDataUrl && rawDataUrl.length <= 28000) {
+    return { fileName, fileSize, mimeType, fileType, fileDataUrl: rawDataUrl };
+  }
+
+  // Generate clean SVG badge preview for large PDF/DOCX/XLSX so preview & Apps Script storage always work
+  const safeLabel = fileName.replace(/[^a-zA-Z0-9._ -]/g, '').slice(0, 32);
+  const svgBadge = `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280" viewBox="0 0 480 280"><rect width="480" height="280" rx="16" fill="#071D49"/><rect x="20" y="20" width="440" height="240" rx="12" fill="#0F2C67" stroke="#1E40AF"/><text x="40" y="75" fill="#60A5FA" font-family="Arial,sans-serif" font-size="14" font-weight="bold">BUKTI DOKUMEN TERUNGGAH (SMARTBUILD CLOUD)</text><text x="40" y="125" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="18" font-weight="bold">${safeLabel}</text><text x="40" y="160" fill="#93C5FD" font-family="Arial,sans-serif" font-size="14">Ukuran: ${fileSize} | Tipe: ${fileType}</text><text x="40" y="210" fill="#34D399" font-family="Arial,sans-serif" font-size="13" font-weight="bold">Tersimpan Otomatis di Database &amp; Google Apps Script</text></svg>`
+  )}`;
+  return { fileName, fileSize, mimeType, fileType, fileDataUrl: svgBadge };
+}
+
 export function deduplicateById<T extends { id?: string }>(
   items: T[] | undefined | null,
   fallbackPrefix: string
@@ -376,6 +515,60 @@ export function deduplicateById<T extends { id?: string }>(
   return result;
 }
 
+const LEGACY_SEEDED_DEMO_IDS = new Set([
+  'prj-001',
+  'prj-002',
+  'prj-003',
+  'pm-1',
+  'pm-2',
+  'pm-3',
+  'pm-4',
+  'pm-5',
+  'pm-6',
+  'ctr-001',
+  'ctr-002',
+  'cp-1',
+  'cp-2',
+  'ms-001',
+  'ms-002',
+  'ms-003',
+  'ms-004',
+  'ms-201',
+  'ms-202',
+  'rep-001',
+  'rep-002',
+  'rep-003',
+  'att-1',
+  'att-2',
+  'att-3',
+  'att-4',
+  'att-5',
+  'att-6',
+  'ver-001',
+  'ver-002',
+  'ver-003',
+  'bim-001',
+  'bim-002',
+  'sc-001',
+  'sc-002',
+  'pay-sch-1',
+  'pay-sch-2',
+  'pay-sch-3',
+  'pay-sch-4',
+  'pay-sch-201',
+  'pay-sch-202',
+  'pay-001',
+  'pay-002',
+  'TRX-DEMO-2026-001',
+  'TRX-DEMO-2026-002',
+  'notif-1',
+  'notif-2',
+  'notif-3',
+  'log-1',
+  'log-2',
+  'log-3',
+]);
+
 export function sanitizeSmartBuildDatabase(
   raw: Partial<SmartBuildDatabase> | null | undefined,
   fallback: SmartBuildDatabase
@@ -384,27 +577,35 @@ export function sanitizeSmartBuildDatabase(
     return fallback;
   }
 
-  const pickTable = <T extends { id?: string }>(
+  const pickTable = <T extends { id?: string; isDemo?: boolean; projectId?: string }>(
     candidate: T[] | undefined,
     defaultTable: T[],
     prefix: string,
-    requireNonEmpty = false
+    requireNonEmpty = false,
+    stripLegacyDemo = true
   ): T[] => {
     if (!Array.isArray(candidate)) return deduplicateById(defaultTable, prefix);
-    const cleaned = deduplicateById(candidate, prefix);
+    const cleaned = deduplicateById(candidate, prefix).filter((row) => {
+      if (!stripLegacyDemo) return true;
+      const rowId = String(row.id || '').trim();
+      const projId = String(row.projectId || '').trim();
+      if (LEGACY_SEEDED_DEMO_IDS.has(rowId)) return false;
+      if (projId && LEGACY_SEEDED_DEMO_IDS.has(projId) && row.isDemo === true) return false;
+      return true;
+    });
     if (requireNonEmpty && cleaned.length === 0) {
       return deduplicateById(defaultTable, prefix);
     }
     return cleaned;
   };
 
-  const projects = pickTable(raw.projects, fallback.projects, 'prj', true).map((p) => ({
+  const projects = pickTable(raw.projects, fallback.projects, 'prj', false).map((p) => ({
     ...p,
     documents: deduplicateById(Array.isArray(p.documents) ? p.documents : [], 'doc'),
     photos: deduplicateById(Array.isArray(p.photos) ? p.photos : [], 'ph'),
   }));
 
-  const contracts = pickTable(raw.contracts, fallback.contracts, 'ctr').map((c) => ({
+  const contracts = pickTable(raw.contracts, fallback.contracts, 'ctr', false).map((c) => ({
     ...c,
     revisionHistory: deduplicateById(
       Array.isArray(c.revisionHistory) ? c.revisionHistory : [],
@@ -412,16 +613,48 @@ export function sanitizeSmartBuildDatabase(
     ),
   }));
 
+  const progressAttachments = pickTable<ProgressAttachment>(
+    raw.progress_attachments,
+    fallback.progress_attachments,
+    'att',
+    false
+  );
+
+  const attachmentById = new Map<string, ProgressAttachment>();
+  for (const att of progressAttachments) {
+    if (att.id) attachmentById.set(att.id, att);
+  }
+
   const progressReports = pickTable(
     raw.progress_reports,
     fallback.progress_reports,
-    'rep'
-  ).map((r) => ({
-    ...r,
-    attachments: deduplicateById(Array.isArray(r.attachments) ? r.attachments : [], 'att'),
-  }));
+    'rep',
+    false
+  ).map((r) => {
+    const rawAttachments: ProgressAttachment[] = deduplicateById(
+      Array.isArray(r.attachments) ? r.attachments : [],
+      'att'
+    ).map((att) => {
+      const fromTable = attachmentById.get(att.id);
+      return {
+        ...att,
+        fileDataUrl: att.fileDataUrl || fromTable?.fileDataUrl,
+      };
+    });
+    // Also attach any rows in progress_attachments matching reportId that were not in r.attachments
+    const existingIds = new Set(rawAttachments.map((a) => a.id));
+    for (const att of progressAttachments) {
+      if (att.reportId === r.id && !existingIds.has(att.id)) {
+        rawAttachments.push(att);
+      }
+    }
+    return {
+      ...r,
+      attachments: rawAttachments,
+    };
+  });
 
-  const bimModels = pickTable(raw.bim_models, fallback.bim_models, 'bim').map((m) => ({
+  const bimModels = pickTable(raw.bim_models, fallback.bim_models, 'bim', false).map((m) => ({
     ...m,
     elements: deduplicateById(Array.isArray(m.elements) ? m.elements : [], 'bim-el'),
   }));
@@ -429,9 +662,14 @@ export function sanitizeSmartBuildDatabase(
   const smartContracts = pickTable(
     raw.smart_contracts,
     fallback.smart_contracts,
-    'sc'
+    'sc',
+    false
   ).map((sc) => ({
     ...sc,
+    escrowDeposits: deduplicateById(
+      Array.isArray(sc.escrowDeposits) ? sc.escrowDeposits : [],
+      'esc-dep'
+    ),
     executionLogs: deduplicateById(
       Array.isArray(sc.executionLogs) ? sc.executionLogs : [],
       'scl'
@@ -439,42 +677,36 @@ export function sanitizeSmartBuildDatabase(
   }));
 
   return {
-    organizations: pickTable(raw.organizations, fallback.organizations, 'org', true),
-    users: pickTable(raw.users, fallback.users, 'usr', true),
+    organizations: pickTable(raw.organizations, fallback.organizations, 'org', true, false),
+    users: pickTable(raw.users, fallback.users, 'usr', true, false),
     projects,
-    project_members: pickTable(raw.project_members, fallback.project_members, 'pm'),
+    project_members: pickTable(raw.project_members, fallback.project_members, 'pm', false),
     contracts,
-    contract_parties: pickTable(raw.contract_parties, fallback.contract_parties, 'cp'),
+    contract_parties: pickTable(raw.contract_parties, fallback.contract_parties, 'cp', false),
     contract_milestones: pickTable(
       raw.contract_milestones,
       fallback.contract_milestones,
       'ms',
-      true
+      false
     ),
     progress_reports: progressReports,
-    progress_attachments: pickTable(
-      raw.progress_attachments,
-      fallback.progress_attachments,
-      'att'
-    ),
-    verifications: pickTable(raw.verifications, fallback.verifications, 'ver'),
+    progress_attachments: progressAttachments,
+    verifications: pickTable(raw.verifications, fallback.verifications, 'ver', false),
     bim_models: bimModels,
     smart_contracts: smartContracts,
     payment_schedules: pickTable(
       raw.payment_schedules,
       fallback.payment_schedules,
       'pay-sch',
-      true
+      false
     ),
-    payments: pickTable(raw.payments, fallback.payments, 'pay'),
-    transactions: pickTable(raw.transactions, fallback.transactions, 'trx'),
-    notifications: pickTable(raw.notifications, fallback.notifications, 'notif'),
-    activity_logs: pickTable(raw.activity_logs, fallback.activity_logs, 'log'),
+    payments: pickTable(raw.payments, fallback.payments, 'pay', false),
+    transactions: pickTable(raw.transactions, fallback.transactions, 'trx', false),
+    notifications: pickTable(raw.notifications, fallback.notifications, 'notif', false),
+    activity_logs: pickTable(raw.activity_logs, fallback.activity_logs, 'log', false),
     system_settings:
       raw.system_settings && typeof raw.system_settings === 'object'
         ? { ...fallback.system_settings, ...raw.system_settings }
         : fallback.system_settings,
   };
 }
-
-

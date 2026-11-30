@@ -55,12 +55,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   const primaryProject = db.projects[0];
-  const primaryMilestones = db.contract_milestones.filter(
-    (m) => m.projectId === (primaryProject?.id || 'prj-001')
-  );
-  const primarySchedules = db.payment_schedules.filter(
-    (s) => s.projectId === (primaryProject?.id || 'prj-001')
-  );
+  const primaryMilestones = primaryProject
+    ? db.contract_milestones.filter((m) => m.projectId === primaryProject.id)
+    : [];
+  const primarySchedules = primaryProject
+    ? db.payment_schedules.filter((s) => s.projectId === primaryProject.id)
+    : [];
 
   const primaryPaidNominal = primarySchedules
     .filter((s) => s.status === 'Berhasil')
@@ -68,15 +68,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const primaryPendingNominal = primarySchedules
     .filter((s) => s.status === 'Menunggu verifikasi' || s.status === 'Siap dibayarkan')
     .reduce((acc, s) => acc + s.nominal, 0);
+  const primaryTotalContract = primaryProject?.contractValue || 0;
   const primaryRemainingNominal = Math.max(
     0,
-    (primaryProject?.contractValue || 100000000) - primaryPaidNominal - primaryPendingNominal
+    primaryTotalContract - primaryPaidNominal - primaryPendingNominal
   );
 
-  const primaryTotalContract = primaryProject?.contractValue || 100000000;
-  const paidPct = Math.round((primaryPaidNominal / primaryTotalContract) * 100);
-  const pendingPct = Math.round((primaryPendingNominal / primaryTotalContract) * 100);
-  const remainingPct = Math.max(0, 100 - paidPct - pendingPct);
+  const paidPct =
+    primaryTotalContract > 0 ? Math.round((primaryPaidNominal / primaryTotalContract) * 100) : 0;
+  const pendingPct =
+    primaryTotalContract > 0 ? Math.round((primaryPendingNominal / primaryTotalContract) * 100) : 0;
+  const remainingPct =
+    primaryTotalContract > 0 ? Math.max(0, 100 - paidPct - pendingPct) : 0;
+
+  const totalEscrowDeposited = db.smart_contracts.reduce((sum, sc) => {
+    const depSum = (sc.escrowDeposits || []).reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+    return sum + Math.max(Number(sc.escrowTotalDeposited) || 0, depSum);
+  }, 0);
 
   // SVG Donut chart calculations (r = 54, circumference = 339.29)
   const radius = 54;
@@ -90,7 +98,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     {
       label: 'Total Proyek',
       value: `${stats.totalProjects} Proyek`,
-      sub: 'Terdaftar pada sistem perusahaan',
+      sub: stats.totalProjects === 0 ? 'Mode Input Manual (Siap diisi)' : 'Terdaftar pada sistem',
       icon: FolderKanban,
       accent: 'text-[#071D49] dark:text-slate-100',
     },
@@ -109,29 +117,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       accent: 'text-[#1264F4] dark:text-blue-400',
     },
     {
-      label: 'Nilai Kontrak Utama',
-      value: formatRupiah(primaryTotalContract),
-      sub: 'Rumah Gang Mahanggi Tenggarong',
+      label: 'Total Dana Setoran Escrow',
+      value: formatRupiah(totalEscrowDeposited),
+      sub: 'Metode Escrow Smart Contract (Citra)',
       icon: Wallet,
-      accent: 'text-[#071D49] dark:text-slate-100',
+      accent: 'text-[#059669] dark:text-emerald-400',
     },
     {
-      label: 'Dana Sudah Cair (Proyek Utama)',
-      value: formatRupiah(primaryPaidNominal),
+      label: 'Dana Sudah Cair',
+      value: formatRupiah(stats.totalPaidAmount),
       sub: `${paidPct}% dari kontrak utama telah dibayarkan`,
       icon: CheckCircle2,
       accent: 'text-[#10B981] dark:text-emerald-400',
     },
     {
       label: 'Dana Menunggu Verifikasi',
-      value: formatRupiah(primaryPendingNominal),
+      value: formatRupiah(stats.totalPendingPaymentAmount),
       sub: 'Siap cair otomatis setelah disetujui',
       icon: Clock,
       accent: 'text-[#F59E0B] dark:text-amber-400',
     },
     {
       label: 'Progres Konstruksi Utama',
-      value: `${primaryProject?.overallProgress ?? 60}%`,
+      value: `${primaryProject?.overallProgress ?? 0}%`,
       sub: 'Akumulasi bobot tahapan selesai',
       icon: TrendingUp,
       accent: 'text-[#1264F4] dark:text-blue-400',
@@ -160,45 +168,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div>
           <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
             <span className="font-semibold text-[#071D49] dark:text-slate-200">
-              Peran Aktif: {getRoleLabel(currentUser.role)}
+              Peran Aktif: {getRoleLabel(currentUser.role)} ({currentUser.name})
             </span>
             <span aria-hidden="true">·</span>
             <span>{currentUser.organizationName}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-semibold text-[#1264F4] dark:text-blue-400">
-              Dashboard Eksekutif Perusahaan
+            <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[11px]">
+              MODE INPUT MANUAL AKTIF (DATA DEMO DIMATIKAN)
             </span>
           </div>
           <h1 className="text-lg sm:text-xl font-bold text-[#071D49] dark:text-white mt-1">
-            Ringkasan Eksekutif Konstruksi &amp; Pencairan Smart Contract
+            Ringkasan Eksekutif Konstruksi &amp; Pencairan Smart Contract Escrow
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Laporan visual perkembangan pembangunan, bukti digital lapangan (Digital Evidence), dan
-            pencairan dana otomatis per tahapan.
+            Input data proyek &amp; kontrak secara manual, setorkan dana metode Escrow (Akun Citra),
+            dan upload bukti data dari HP/Komputer yang langsung tersimpan otomatis ke Google Apps Script.
           </p>
         </div>
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
           <button
             type="button"
-            onClick={() => onNavigate('policy')}
-            className="px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+            onClick={() => onNavigate('projects')}
+            className="px-3.5 py-2 text-xs font-bold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            <FileSignature className="w-3.5 h-3.5 shrink-0" />
-            <span>Kebijakan Kontrak</span>
+            <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+            <span>+ Input Proyek &amp; Kontrak Manual</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('escrow')}
+            className="px-3.5 py-2 text-xs font-bold bg-[#059669] hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Wallet className="w-3.5 h-3.5 shrink-0" />
+            <span>+ Setor Dana Escrow (Citra)</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('progress')}
-            className="px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold bg-[#071D49] dark:bg-slate-800 text-white rounded-lg hover:bg-slate-800 dark:hover:bg-slate-700 transition-colors flex items-center justify-center whitespace-nowrap"
+            className="px-3.5 py-2 text-xs font-bold bg-[#1264F4] hover:bg-blue-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            Simulasi &amp; Upload Bukti
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('verification')}
-            className="col-span-2 sm:col-span-1 px-4 py-2 text-xs font-semibold bg-[#1264F4] text-white rounded-lg hover:bg-blue-700 transition-colors flex items-center justify-center whitespace-nowrap"
-          >
-            Verifikasi Pekerjaan ({stats.pendingVerificationsCount})
+            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+            <span>+ Upload Bukti Data (HP/PC)</span>
           </button>
         </div>
       </div>
@@ -209,21 +219,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
             <div className="text-blue-200 text-[11px] font-medium">1. Nama Pekerjaan Utama</div>
             <div className="font-bold text-sm text-white mt-0.5 leading-snug">
-              {primaryProject?.name || 'Pembangunan Rumah di Gang Mahanggi Tenggarong'}
+              {primaryProject?.name || 'Belum Ada Proyek (Silakan Input Proyek Manual)'}
             </div>
             <div className="text-[11px] text-blue-200 mt-1">
-              Lokasi: {primaryProject?.location || 'Gang Mahanggi, Tenggarong'}
+              Lokasi: {primaryProject?.location || 'Siap diinput manual'}
             </div>
           </div>
 
           <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
             <div className="text-blue-200 text-[11px] font-medium">
-              2. Pengguna Jasa (Pemilik Proyek)
+              2. Akun Penyetor Dana Escrow
             </div>
             <div className="font-bold text-sm text-white mt-0.5">
               {primaryProject?.clientName || 'Citra Ayu Deswina Maharani'}
             </div>
-            <div className="text-[11px] text-blue-200 mt-1">Owner / Pemberi Tugas</div>
+            <div className="text-[11px] text-emerald-300 font-semibold mt-1">
+              Total Setoran Escrow: {formatRupiah(totalEscrowDeposited)}
+            </div>
           </div>
 
           <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
@@ -324,11 +336,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
               </div>
               <span className="font-bold text-[#071D49] dark:text-blue-300 tabular-nums">
-                Total Progres Proyek: {primaryProject?.overallProgress ?? 60}%
+                Total Progres Proyek: {primaryProject?.overallProgress ?? 0}%
               </span>
             </div>
 
             {/* Visual Vertical Column Chart for the 4 Construction Stages */}
+            {primaryMilestones.length === 0 ? (
+              <div className="p-8 text-center bg-slate-50/70 dark:bg-slate-950/50 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Belum Ada Data Proyek &amp; Tahapan Konstruksi (Mode Input Manual)
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Klik tombol <strong>+ Input Proyek &amp; Kontrak Manual</strong> atau{' '}
+                  <strong>+ Setor Dana Escrow (Citra)</strong> untuk memulai proyek baru secara manual.
+                </p>
+              </div>
+            ) : (
             <div className="grid grid-cols-4 gap-2 sm:gap-4 pt-4 pb-3 px-2 sm:px-4 bg-slate-50/70 dark:bg-slate-950/50 rounded-xl border border-slate-200/80 dark:border-slate-800">
               {primaryMilestones.map((ms) => {
                 const isDone = ms.realizedProgress >= 100;
@@ -392,6 +415,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 );
               })}
             </div>
+            )}
 
             {/* Plain-Indonesian Explanation Box for Stage 3 */}
             {stage3Milestone && (
@@ -447,7 +471,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex sm:block items-center justify-between">
               <div className="text-slate-500 dark:text-slate-400">Total Progres Proyek</div>
               <div className="text-sm sm:text-base font-bold text-[#071D49] dark:text-white tabular-nums sm:mt-0.5">
-                {primaryProject?.overallProgress ?? 60}% dari 100%
+                {primaryProject?.overallProgress ?? 0}% dari 100%
               </div>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 flex sm:block items-center justify-between">

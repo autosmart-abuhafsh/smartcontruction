@@ -38,6 +38,7 @@ import {
   UserRole,
 } from '../types/smartbuild';
 import {
+  calculateEscrowSummary,
   canPerformAction,
   formatDateID,
   formatRupiah,
@@ -63,6 +64,7 @@ interface PaymentsAndSmartContractViewProps {
   currentUser: User;
   onExecuteSimulatedPayment: (scheduleId: string) => void;
   onUpdateSmartContractConfig: (config: SmartContractConfig) => void;
+  onOpenEscrowMenu?: () => void;
 }
 
 export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractViewProps> = ({
@@ -70,6 +72,7 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
   currentUser,
   onExecuteSimulatedPayment,
   onUpdateSmartContractConfig,
+  onOpenEscrowMenu,
 }) => {
   const [activeTab, setActiveTab] = useState<'payments' | 'smart_contract'>('payments');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('ALL');
@@ -83,45 +86,107 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
     (s) => selectedProjectId === 'ALL' || s.projectId === selectedProjectId
   );
 
+  const totalEscrowSummary = db.smart_contracts.reduce(
+    (acc, sc) => {
+      const sum = calculateEscrowSummary(
+        sc,
+        db.payment_schedules.filter((ps) => ps.projectId === sc.projectId)
+      );
+      return {
+        totalDeposited: acc.totalDeposited + sum.totalDeposited,
+        lockedBalance: acc.lockedBalance + sum.lockedBalance,
+        releasedAmount: acc.releasedAmount + sum.totalReleased,
+      };
+    },
+    { totalDeposited: 0, lockedBalance: 0, releasedAmount: 0 }
+  );
+
   return (
     <div className="space-y-6">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-lg sm:text-xl font-bold text-[#071D49] dark:text-white">
-            Manajemen Pembayaran Termin &amp; Smart Contract
+            Manajemen Pembayaran Termin &amp; Smart Contract Escrow
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Otomatisasi perhitungan termin berdasarkan persentase tahapan kontrak dan status
-            verifikasi pekerjaan (Mode Simulasi Fungsional MVP - DEMO).
+            Setoran dana ke Smart Contract dengan metode Escrow oleh akun Citra dan otomatisasi
+            pencairan termin berdasarkan verifikasi pekerjaan.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 w-full md:w-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('payments')}
-            className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
-              activeTab === 'payments'
-                ? 'bg-white dark:bg-slate-900 text-[#071D49] dark:text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Wallet className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Jadwal &amp; Eksekusi Pembayaran</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('smart_contract')}
-            className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
-              activeTab === 'smart_contract'
-                ? 'bg-white dark:bg-slate-900 text-[#071D49] dark:text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Konfigurasi Smart Contract</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
+          {onOpenEscrowMenu && (
+            <button
+              type="button"
+              onClick={onOpenEscrowMenu}
+              className="px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>Setor Dana Escrow (Citra)</span>
+            </button>
+          )}
+          <div className="grid grid-cols-1 sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setActiveTab('payments')}
+              className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
+                activeTab === 'payments'
+                  ? 'bg-white dark:bg-slate-900 text-[#071D49] dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Jadwal &amp; Eksekusi Pembayaran</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('smart_contract')}
+              className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1.5 min-w-0 ${
+                activeTab === 'smart_contract'
+                  ? 'bg-white dark:bg-slate-900 text-[#071D49] dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Konfigurasi Smart Contract</span>
+            </button>
+          </div>
         </div>
+      </div>
+
+      {/* Ringkasan Saldo Setoran Dana Escrow Smart Contract (Citra) */}
+      <div className="bg-gradient-to-r from-[#071D49] to-[#0E2963] text-white rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="space-y-1">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+            Brankas Dana Smart Contract (Metode Escrow — Akun Citra)
+          </div>
+          <div className="text-sm sm:text-base font-bold">
+            Total Dana Disetorkan ke Smart Contract:{' '}
+            <span className="font-mono text-emerald-300">
+              {formatRupiah(totalEscrowSummary.totalDeposited)}
+            </span>
+          </div>
+          <div className="text-xs text-blue-100">
+            Saldo Mengunci (Escrow Locked):{' '}
+            <strong className="font-mono text-white">
+              {formatRupiah(totalEscrowSummary.lockedBalance)}
+            </strong>{' '}
+            · Total Sudah Cair ke Penyedia Jasa:{' '}
+            <strong className="font-mono text-emerald-300">
+              {formatRupiah(totalEscrowSummary.releasedAmount)}
+            </strong>
+          </div>
+        </div>
+        {onOpenEscrowMenu && (
+          <button
+            type="button"
+            onClick={onOpenEscrowMenu}
+            className="px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+          >
+            <Wallet className="w-4 h-4" />
+            <span>+ Setor Dana ke Smart Contract (Metode Escrow)</span>
+          </button>
+        )}
       </div>
 
       {/* Rekening Otomatis Dibayarkan Setelah Pekerjaan Selesai */}
@@ -135,7 +200,8 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
               Rekening Otomatis Dibayarkan Setelah Pekerjaan Selesai (Smart Contract Auto-Payout)
             </div>
             <div className="text-emerald-800 dark:text-emerald-300 mt-0.5">
-              Setiap tahapan pekerjaan pada <strong>Pembangunan Rumah di Gang Mahanggi Tenggarong</strong> yang telah selesai &amp; disetujui verifikasinya akan otomatis dicairkan ke rekening Penyedia Jasa:
+              Setiap tahapan pekerjaan konstruksi yang telah selesai &amp; disetujui verifikasinya
+              akan otomatis dicairkan dari saldo Escrow Smart Contract ke rekening Penyedia Jasa:
             </div>
           </div>
         </div>
@@ -147,19 +213,6 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
           <div className="font-mono font-bold text-[#1264F4] dark:text-blue-400">
             Bank Mandiri · 1480025086508
           </div>
-        </div>
-      </div>
-
-      {/* Important Simulation Safety Notice */}
-      <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-xl p-4 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
-        <Info className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
-        <div>
-          <span className="font-bold">
-            Pemberitahuan Simulasi Pembayaran &amp; Smart Contract (DEMO):
-          </span>{' '}
-          Seluruh transaksi pada tahap MVP ini merupakan simulasi logika fungsional tanpa
-          menggunakan uang sungguhan dan belum dikirim ke mainnet Blockchain publik. Service
-          interface Solidity telah disiapkan terpisah untuk integrasi testnet/production pada Tahap 2.
         </div>
       </div>
 
@@ -620,65 +673,7 @@ interface BlockchainTransactionItem {
   date: string;
 }
 
-const SEEDED_BLOCKCHAIN_TRANSACTIONS: BlockchainTransactionItem[] = [
-  {
-    id: 'TRX-SB-DEMO-20260801-H0A',
-    contractNumber: 'KTR/SB/2026/VIII/001-DEMO',
-    referenceCode: 'ESC-H0-20260801-001-DEMO',
-    title: 'Pembangunan Gedung Aula — Setoran Dana Awal Escrow (H0) — Kontrak Penuh',
-    nominal: 450000000,
-    statusLabel: 'Berhasil [SIMULASI DEMO]',
-    recipient: 'SmartBuild Escrow Vault [DEMO]',
-    approvalStatus: 'Disetujui Pemilik Proyek',
-    mfaAuthorization: 'MFA OTP Terverifikasi',
-    networkName: 'SmartBuild Polygon Amoy Testnet [DEMO SIMULATION] (Chain ID: 80002)',
-    blockTimestamp: '2026-08-01T02:20:00Z',
-    walletAddress: '0xDEMO91A2B3C4D5E6F708192A3B4C5D6E7F8091A2',
-    smartContractAddress: '0xDEMO71C94F2A8E3B9D1029384756ABCDEF110001',
-    simulatedTxHash: '0xDEMO_SIMULATED_TX_8819a2f4c6e8b0d123456789abcdef0123456789abcdef',
-    projectId: 'PRJ-DEMO-AULA',
-    projectName: 'Pembangunan Gedung Aula',
-    date: '2026-08-01',
-  },
-  {
-    id: 'TRX-SB-DEMO-20260918-001',
-    contractNumber: 'KTR/SB/2026/VIII/001-DEMO',
-    referenceCode: 'REL-H188-20260918-001-DEMO',
-    title: 'Pembangunan Gedung Aula — Tahap 1: Pondasi Selesai (25%)',
-    nominal: 112500000,
-    statusLabel: 'Berhasil [SIMULASI DEMO]',
-    recipient: 'MUHAJIRIN KASIM — Bank Mandiri 1480025086508 (Penyedia Jasa)',
-    approvalStatus: 'Disetujui Penuh (Ir. Dian Permatasari, MT & Citra Ayu Deswina Maharani)',
-    mfaAuthorization: 'MFA Terverifikasi (MFA-VERIFIED-20260918-01)',
-    networkName: 'SmartBuild Polygon Amoy Testnet [DEMO SIMULATION] (Chain ID: 80002)',
-    blockTimestamp: '2026-09-18T07:20:00Z',
-    walletAddress: '0xDEMO44F5E6D7C8B9A0123456789ABCDEF0123456',
-    smartContractAddress: '0xDEMO71C94F2A8E3B9D1029384756ABCDEF110001',
-    simulatedTxHash: '0xDEMO_SIMULATED_TX_4421b9d3e7f1a5c67890123456789abcdef0123456789a',
-    projectId: 'PRJ-DEMO-AULA',
-    projectName: 'Pembangunan Gedung Aula',
-    date: '2026-09-18',
-  },
-  {
-    id: 'TRX-SB-DEMO-20260820-002',
-    contractNumber: 'KTR/SB/2026/VII/002-DEMO',
-    referenceCode: 'REL-H188-20260820-002-DEMO',
-    title: 'Renovasi Kantor Pusat — Tahap 1: Pondasi & Perkuatan (25%)',
-    nominal: 60000000,
-    statusLabel: 'Berhasil [SIMULASI DEMO]',
-    recipient: 'MUHAJIRIN KASIM — Bank Mandiri 1480025086508 (Penyedia Jasa)',
-    approvalStatus: 'Disetujui Penuh (Ir. Dian Permatasari, MT & Citra Ayu Deswina Maharani)',
-    mfaAuthorization: 'MFA Terverifikasi (MFA-VERIFIED-20260820-02)',
-    networkName: 'SmartBuild Polygon Amoy Testnet [DEMO SIMULATION] (Chain ID: 80002)',
-    blockTimestamp: '2026-08-20T09:15:00Z',
-    walletAddress: '0xDEMO44F5E6D7C8B9A0123456789ABCDEF0123456',
-    smartContractAddress: '0xDEMO71C94F2A8E3B9D1029384756ABCDEF110002',
-    simulatedTxHash: '0xDEMO_SIMULATED_TX_7732c8e4f9a2b1d0987654321fedcba0987654321fedcb',
-    projectId: 'PRJ-DEMO-KANTOR',
-    projectName: 'Renovasi Kantor Pusat',
-    date: '2026-08-20',
-  },
-];
+const SEEDED_BLOCKCHAIN_TRANSACTIONS: BlockchainTransactionItem[] = [];
 
 export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -689,24 +684,33 @@ export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) =
     ...db.transactions.map((t, index) => {
       const contract = db.contracts.find((c) => c.projectId === t.projectId);
       const sc = db.smart_contracts.find((s) => s.projectId === t.projectId);
-      const rawHash = t.txHash.startsWith('0xDEMO_SIMULATED_TX_')
+      const isEscrowDeposit =
+        t.paymentMethod === 'Setoran Escrow Smart Contract' ||
+        t.milestoneName.toLowerCase().includes('escrow');
+      const rawHash = t.txHash.startsWith('0x')
         ? t.txHash
-        : `0xDEMO_SIMULATED_TX_${t.txHash.replace(/^0x/i, '')}a1b2c3d4e5f60718293a`;
+        : `0xESCROW_TX_${t.txHash.replace(/^0x/i, '')}a1b2c3d4e5f60718293a`;
       return {
-        id: t.id.startsWith('TRX-SB') ? t.id : `TRX-SB-DEMO-${t.date.replace(/-/g, '')}-00${index + 3}`,
-        contractNumber: contract?.contractNumber || 'KTR/SB/2026/IX/003-DEMO',
-        referenceCode: `REL-H188-${t.date.replace(/-/g, '')}-00${index + 1}-DEMO`,
+        id: t.id.startsWith('TRX') ? t.id : `TRX-SB-${t.date.replace(/-/g, '')}-00${index + 1}`,
+        contractNumber: contract?.contractNumber || 'KTR/SB/2026/LIVE/001',
+        referenceCode: isEscrowDeposit
+          ? `ESC-H0-${t.date.replace(/-/g, '')}-00${index + 1}`
+          : `REL-H188-${t.date.replace(/-/g, '')}-00${index + 1}`,
         title: `${t.projectName} — ${t.milestoneName}`,
         nominal: t.nominal,
-        statusLabel: 'Berhasil [SIMULASI DEMO]',
+        statusLabel: isEscrowDeposit
+          ? 'Setoran Escrow Berhasil [TERSIMPAN]'
+          : 'Pencairan Termin Berhasil [TERSIMPAN]',
         recipient: t.receiver,
-        approvalStatus: 'Disetujui Penuh (Pengawas & Pemilik)',
+        approvalStatus: isEscrowDeposit
+          ? `Disetorkan oleh ${t.sender}`
+          : 'Disetujui Penuh (Pengawas & Pemilik)',
         mfaAuthorization: `MFA & PIN Terverifikasi (MFA-VERIFIED-${t.date.replace(/-/g, '')}-0${index + 1})`,
-        networkName: 'SmartBuild Polygon Amoy Testnet [DEMO SIMULATION] (Chain ID: 80002)',
+        networkName: 'SmartBuild Polygon Amoy Testnet (Chain ID: 80002)',
         blockTimestamp: `${t.date}T08:30:00Z`,
-        walletAddress: '0xDEMO88A1B2C3D4E5F60718293A4B5C6D7E8F9012',
+        walletAddress: '0x88A1B2C3D4E5F60718293A4B5C6D7E8F9012',
         smartContractAddress:
-          sc?.contractAddress || '0xDEMO71C94F2A8E3B9D1029384756ABCDEF110003',
+          sc?.contractAddress || '0x71C94F2A8E3B9D1029384756ABCDEF110003',
         simulatedTxHash: rawHash,
         projectId: t.projectId,
         projectName: t.projectName,
@@ -762,7 +766,7 @@ export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) =
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', 'SmartBuild_Riwayat_Transaksi_Blockchain_DEMO.csv');
+    link.setAttribute('download', 'SmartBuild_Riwayat_Transaksi_Blockchain.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -774,10 +778,11 @@ export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) =
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-            Riwayat Transaksi &amp; Arsitektur Integrasi Blockchain [DEMO SIMULATION]
+            Riwayat Transaksi &amp; Ledger Escrow Smart Contract
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Seluruh transaksi simulasi di bawah ini memiliki label DEMO dan tidak terhubung ke jaringan mainnet produksi sebelum persetujuan dan audit smart contract.
+            Mencatat setiap setoran dana Escrow ke Smart Contract oleh Citra dan pencairan otomatis
+            ke rekening Penyedia Jasa.
           </p>
         </div>
 
@@ -800,8 +805,6 @@ export const TransactionsView: React.FC<{ db: SmartBuildDatabase }> = ({ db }) =
             className="w-full sm:w-auto max-w-full min-w-0 truncate px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-medium"
           >
             <option value="ALL">Semua Proyek</option>
-            <option value="Pembangunan Gedung Aula">Pembangunan Gedung Aula</option>
-            <option value="Renovasi Kantor Pusat">Renovasi Kantor Pusat</option>
             {db.projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

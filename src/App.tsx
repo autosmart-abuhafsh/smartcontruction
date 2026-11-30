@@ -85,6 +85,7 @@ import {
 } from './components/PaymentsTransactionsReportsView';
 import {
   DisputeManagementView,
+  EscrowDepositSubmitPayload,
   EscrowWorkflowView,
 } from './components/EscrowAndDisputesView';
 import {
@@ -92,7 +93,7 @@ import {
   MfaAndPinSecurityView,
 } from './components/AuditAndMfaSecurityView';
 
-const STORAGE_KEY = 'smartbuild_enterprise_db_v3_mahanggi';
+const STORAGE_KEY = 'smartbuild_enterprise_db_v4_manual_live';
 const THEME_STORAGE_KEY = 'smartbuild_theme_dark_v1';
 const GAS_CONFIG_KEY = 'smartbuild_gas_config_v1';
 
@@ -181,14 +182,14 @@ export default function App() {
   }>({
     visible: true,
     message: 'Membuka Aplikasi SmartBuild BIM & Smart Contract...',
-    subMessage: 'Menginisialisasi Model BIM 3D, Kontrak Digital, Escrow Smart Contract & Keamanan MFA',
-    durationMs: 5500,
+    subMessage: 'Mode Input Manual Aktif · Escrow Smart Contract & Database Google Apps Script Siap',
+    durationMs: 450,
   });
 
   useEffect(() => {
     const bootTimer = window.setTimeout(() => {
       setLoadingOverlay((prev) => ({ ...prev, visible: false }));
-    }, 5500);
+    }, 450);
     return () => window.clearTimeout(bootTimer);
   }, []);
 
@@ -552,6 +553,181 @@ export default function App() {
     return { nextLogs, nextNotifs };
   };
 
+  const showAutoSyncToast = (msg: string) => {
+    setSyncToastMessage(msg);
+    setJustSyncedDevices(true);
+    if (syncToastTimerRef.current) {
+      window.clearTimeout(syncToastTimerRef.current);
+    }
+    syncToastTimerRef.current = window.setTimeout(() => {
+      setSyncToastMessage('');
+      setJustSyncedDevices(false);
+    }, 4500);
+  };
+
+  // Helper to create full Contract, 4 Milestones, 4 Payment Schedules, BIM 3D Model, and SmartContractConfig for a new manual project
+  const createStandardProjectScaffold = (project: Project, indexNumber: number) => {
+    const contractId = `ctr-${project.id}`;
+    const contractNumber = `KTR/SB/2026/LIVE/${String(indexNumber).padStart(3, '0')}`;
+    const contract: Contract = {
+      id: contractId,
+      contractNumber,
+      projectId: project.id,
+      projectName: project.name,
+      workDescription: project.description,
+      totalValue: project.contractValue,
+      durationDays: 180,
+      contractDate: project.startDate,
+      paymentTerms:
+        'Pembayaran termin otomatis dicairkan dari Brankas Smart Contract Escrow ke Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM setelah verifikasi tahapan disetujui 100%.',
+      rightsAndObligations:
+        'Pengguna Jasa (Citra) menyetorkan dana ke Smart Contract Escrow dan Penyedia Jasa (Muhajirin Kasim) melaksanakan pekerjaan konstruksi sesuai tahapan serta mengunggah bukti digital.',
+      cancellationClause: 'Pembatalan kontrak mengacu pada klausul penyelesaian sengketa konstruksi.',
+      disputeResolution: 'Musyawarah mufakat dan mediasi berbasis bukti digital terverifikasi.',
+      status: 'Aktif',
+      clientApproved: true,
+      contractorApproved: true,
+      revisionHistory: [
+        {
+          id: generateUniqueId('rev'),
+          date: project.startDate,
+          actor: project.clientName || 'Citra Ayu Deswina Maharani',
+          summary: 'Kontrak digital dibuat secara manual dan diaktifkan.',
+        },
+      ],
+      isDemo: false,
+    };
+
+    const stageTemplates: {
+      order: number;
+      name: BimModel['elements'][0]['category'];
+      description: string;
+      weightPercentage: number;
+      bimCode: string;
+    }[] = [
+      {
+        order: 1,
+        name: 'Pondasi',
+        description: 'Galian tanah, pemasangan pondasi batu kali/footplat, dan sloof beton bertulang.',
+        weightPercentage: 25,
+        bimCode: 'IFC-FDN-01',
+      },
+      {
+        order: 2,
+        name: 'Struktur',
+        description: 'Pengecoran kolom struktur utama, balok pengikat, dan ring balk beton bertulang.',
+        weightPercentage: 30,
+        bimCode: 'IFC-STR-02',
+      },
+      {
+        order: 3,
+        name: 'Dinding dan Atap',
+        description: 'Pasangan dinding bata, plesteran acian, serta rangka atap baja ringan dan penutup atap.',
+        weightPercentage: 25,
+        bimCode: 'IFC-ROOF-03',
+      },
+      {
+        order: 4,
+        name: 'Finishing',
+        description: 'Pemasangan keramik lantai, plafon, kusen pintu/jendela, instalasi listrik/air, dan pengecatan.',
+        weightPercentage: 20,
+        bimCode: 'IFC-FIN-04',
+      },
+    ];
+
+    const milestones: ContractMilestone[] = stageTemplates.map((tpl) => {
+      const msId = `ms-${project.id}-${tpl.order}`;
+      return {
+        id: msId,
+        contractId,
+        projectId: project.id,
+        order: tpl.order,
+        name: tpl.name,
+        description: tpl.description,
+        weightPercentage: tpl.weightPercentage,
+        targetProgress: 100,
+        realizedProgress: 0,
+        nominalValue: calculateMilestoneNominal(project.contractValue, tpl.weightPercentage),
+        dueDate: project.targetEndDate,
+        status: 'Belum Dimulai',
+        bimElementGroupId: `bim-el-${project.id}-${tpl.order}`,
+      };
+    });
+
+    const schedules = milestones.map((ms) => ({
+      id: `pay-sch-${ms.id}`,
+      contractId,
+      projectId: project.id,
+      projectName: project.name,
+      milestoneId: ms.id,
+      termNumber: ms.order,
+      milestoneName: `Tahap ${ms.order}: ${ms.name}`,
+      percentage: ms.weightPercentage,
+      nominal: ms.nominalValue,
+      status: 'Belum memenuhi syarat' as const,
+      approvedByClient: false,
+      isDemo: false,
+    }));
+
+    const bimModel: BimModel = {
+      id: `bim-${project.id}`,
+      projectId: project.id,
+      projectName: project.name,
+      modelName: `BIM 3D — ${project.name}`,
+      format: 'IFC 4.0',
+      version: 'v1.0',
+      fileSize: '18.4 MB',
+      modelUrl: `/models/${project.id}.ifc`,
+      integrationStatus: 'Simulasi MVP (Metadata & Elemen 3D Terhubung)',
+      lastUpdated: project.startDate,
+      uploadedBy: project.contractorName || 'Muhajirin Kasim',
+      elements: stageTemplates.map((tpl, idx) => ({
+        id: `bim-el-${project.id}-${tpl.order}`,
+        code: tpl.bimCode,
+        name: `Komponen 3D Tahap ${tpl.order}: ${tpl.name}`,
+        category: tpl.name,
+        level: `Zona ${idx + 1}`,
+        material: 'Beton Bertulang & Material Standar SNI',
+        volumeM3: 25 + idx * 10,
+        milestoneOrder: tpl.order,
+        completionRate: 0,
+        inspectionState: 'Belum Dimulai',
+      })),
+    };
+
+    const smartContract: SmartContractConfig = {
+      id: `sc-${project.id}`,
+      projectId: project.id,
+      projectName: project.name,
+      contractId,
+      contractAddress: `0x91A4F7B82C1E4D0059A8B3C2D1E0F9A8B7C6${String(indexNumber).padStart(4, '0')}`,
+      networkName: 'Polygon Amoy Testnet (Adapter Ready)',
+      deploymentStatus: 'Active (Simulasi Fungsional MVP)',
+      autoReleaseOnVerification: true,
+      requireClientCoSign: false,
+      beneficiaryName: 'MUHAJIRIN KASIM',
+      beneficiaryBank: 'Bank Mandiri',
+      beneficiaryAccountNumber: '1480025086508',
+      lastTxHash: `0xESCROW_INIT_${Date.now().toString(16)}`,
+      escrowTotalDeposited: 0,
+      escrowLockedBalance: 0,
+      escrowReleasedAmount: 0,
+      escrowDeposits: [],
+      executionLogs: [
+        {
+          id: generateUniqueId('scl'),
+          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
+          event: `SmartContractInitialized(${contractNumber},Nilai=${project.contractValue})`,
+          txHash: `0xESCROW_INIT_${Date.now().toString(16)}`,
+          status: 'SIMULATED_SUCCESS',
+          details: `Smart Contract Escrow untuk proyek "${project.name}" siap menerima setoran dana Escrow dari Citra.`,
+        },
+      ],
+    };
+
+    return { contract, milestones, schedules, bimModel, smartContract };
+  };
+
   // Handlers
   const handleAddProject = (newProj: Omit<Project, 'id' | 'code'>) => {
     setDb((prev) => {
@@ -560,20 +736,197 @@ export default function App() {
         ...newProj,
         id: generateUniqueId('prj'),
         code: `PRJ-2026-${String(nextNum).padStart(3, '0')}`,
+        isDemo: false,
       };
+      const scaffold = createStandardProjectScaffold(project, nextNum);
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
         'CREATE_PROJECT',
         'Proyek Saya',
-        `Membuat proyek baru "${project.name}" (${project.code}).`
+        `Membuat proyek baru "${project.name}" (${project.code}) beserta Kontrak Digital, 4 Tahapan, & Brankas Smart Contract Escrow.`
       );
       return {
         ...prev,
         projects: [project, ...prev.projects],
+        contracts: [scaffold.contract, ...prev.contracts],
+        contract_milestones: [...scaffold.milestones, ...prev.contract_milestones],
+        payment_schedules: [...scaffold.schedules, ...prev.payment_schedules],
+        bim_models: [scaffold.bimModel, ...prev.bim_models],
+        smart_contracts: [scaffold.smartContract, ...prev.smart_contracts],
         activity_logs: nextLogs,
         notifications: nextNotifs,
       };
     });
+    showAutoSyncToast(
+      `Proyek "${newProj.name}" berhasil dibuat secara manual & tersimpan otomatis ke database Apps Script.`
+    );
+  };
+
+  const handleDepositEscrow = (payload: EscrowDepositSubmitPayload) => {
+    setDb((prev) => {
+      const today = new Date().toISOString().split('T')[0];
+      const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      const txHash = `0xESCROW_DEPOSIT_${Date.now().toString(16)}c94a1f`;
+
+      let nextProjects = [...prev.projects];
+      let nextContracts = [...prev.contracts];
+      let nextMilestones = [...prev.contract_milestones];
+      let nextSchedules = [...prev.payment_schedules];
+      let nextBimModels = [...prev.bim_models];
+      let nextSmartContracts = [...prev.smart_contracts];
+
+      let targetProject = nextProjects.find((p) => p.id === payload.projectId);
+
+      if (payload.createNewProject || !targetProject) {
+        const nextNum = nextProjects.length + 1;
+        const createdProject: Project = {
+          id: generateUniqueId('prj'),
+          code: `PRJ-2026-${String(nextNum).padStart(3, '0')}`,
+          name:
+            payload.newProjectName?.trim() ||
+            'Pembangunan Rumah di Gang Mahanggi Tenggarong',
+          category: 'Residensial',
+          description: `Proyek konstruksi dengan pendanaan Smart Contract Escrow oleh Citra Ayu Deswina Maharani.`,
+          location: payload.newProjectLocation?.trim() || 'Gang Mahanggi, Tenggarong',
+          clientId: 'usr-client',
+          clientName: payload.depositorName || 'Citra Ayu Deswina Maharani',
+          contractorId: 'usr-contractor',
+          contractorName: 'Muhajirin Kasim',
+          verifikatorId: 'usr-verifier',
+          verifikatorName: 'Ir. Dian Permatasari, MT',
+          contractValue:
+            payload.newProjectContractValue && payload.newProjectContractValue > 0
+              ? payload.newProjectContractValue
+              : payload.amount,
+          startDate: today,
+          targetEndDate: '2027-05-30',
+          status: 'Dalam pengerjaan',
+          overallProgress: 0,
+          documents: [],
+          photos: [],
+          isDemo: false,
+        };
+        const scaffold = createStandardProjectScaffold(createdProject, nextNum);
+        targetProject = createdProject;
+        nextProjects = [createdProject, ...nextProjects];
+        nextContracts = [scaffold.contract, ...nextContracts];
+        nextMilestones = [...scaffold.milestones, ...nextMilestones];
+        nextSchedules = [...scaffold.schedules, ...nextSchedules];
+        nextBimModels = [scaffold.bimModel, ...nextBimModels];
+        nextSmartContracts = [scaffold.smartContract, ...nextSmartContracts];
+      }
+
+      const targetContract = nextContracts.find((c) => c.projectId === targetProject!.id);
+      let targetSc = nextSmartContracts.find((sc) => sc.projectId === targetProject!.id);
+      if (!targetSc) {
+        const scaffold = createStandardProjectScaffold(targetProject, nextProjects.length);
+        targetSc = scaffold.smartContract;
+        nextSmartContracts = [targetSc, ...nextSmartContracts];
+      }
+
+      const depositRecord: SmartContractConfig['escrowDeposits'] extends (infer U)[] | undefined
+        ? U
+        : never = {
+        id: generateUniqueId('esc-dep'),
+        projectId: targetProject.id,
+        projectName: targetProject.name,
+        contractId: targetContract?.id || targetSc.contractId,
+        depositorName: payload.depositorName || 'Citra Ayu Deswina Maharani',
+        depositorRole: payload.depositorRole || 'Pengguna Jasa / Project Owner (Citra)',
+        amount: payload.amount,
+        paymentMethod: payload.paymentMethod,
+        sourceBank: payload.sourceBank,
+        sourceAccountNumber: payload.sourceAccountNumber,
+        escrowVaultAddress: targetSc.contractAddress,
+        depositDate: `${nowTime} WIB`,
+        notes: payload.notes,
+        proofFileName: payload.proofFileName,
+        proofFileSize: payload.proofFileSize,
+        proofDataUrl: payload.proofDataUrl,
+        txHash,
+        status: 'Terkunci di Escrow',
+      };
+
+      const updatedSmartContracts: SmartContractConfig[] = nextSmartContracts.map((sc) => {
+        if (sc.id !== targetSc!.id) return sc;
+        const prevTotal = sc.escrowTotalDeposited || 0;
+        const prevReleased = sc.escrowReleasedAmount || 0;
+        const newTotal = prevTotal + payload.amount;
+        const newLocked = Math.max(0, newTotal - prevReleased);
+        return {
+          ...sc,
+          lastTxHash: txHash,
+          escrowTotalDeposited: newTotal,
+          escrowLockedBalance: newLocked,
+          escrowReleasedAmount: prevReleased,
+          escrowDeposits: [depositRecord, ...(sc.escrowDeposits || [])],
+          executionLogs: [
+            {
+              id: generateUniqueId('scl'),
+              timestamp: nowTime,
+              event: `EscrowFundsDeposited(${depositRecord.depositorName}, Rp${payload.amount.toLocaleString(
+                'id-ID'
+              )}, ${payload.paymentMethod})`,
+              txHash,
+              status: 'SIMULATED_SUCCESS' as const,
+              details: `Akun Citra menyetorkan dana sebesar Rp${payload.amount.toLocaleString(
+                'id-ID'
+              )} ke Brankas Smart Contract Escrow proyek "${targetProject!.name}" (${
+                payload.sourceBank
+              } · ${payload.sourceAccountNumber}).`,
+            },
+            ...sc.executionLogs,
+          ],
+        };
+      });
+
+      const newTransaction = {
+        id: generateNextTransactionId(prev.transactions),
+        date: today,
+        projectId: targetProject.id,
+        projectName: targetProject.name,
+        milestoneName: `Setoran Dana Escrow Smart Contract (H0 — ${payload.paymentMethod})`,
+        sender: `${depositRecord.depositorName} (${payload.sourceBank} ${payload.sourceAccountNumber})`,
+        receiver: `Brankas Smart Contract Escrow (${targetSc.contractAddress.slice(0, 12)}...)`,
+        nominal: payload.amount,
+        paymentMethod: 'Setoran Escrow Smart Contract' as const,
+        status: 'Berhasil' as const,
+        txHash,
+        isDemo: false,
+      };
+
+      const { nextLogs, nextNotifs } = appendLogAndNotif(
+        prev,
+        'ESCROW_DEPOSIT_FUNDS',
+        'Escrow Smart Contract',
+        `${depositRecord.depositorName} menyetorkan dana Rp${payload.amount.toLocaleString(
+          'id-ID'
+        )} ke Smart Contract dengan metode Escrow (${payload.paymentMethod}, ${
+          payload.sourceBank
+        } ${payload.sourceAccountNumber}) untuk proyek "${targetProject.name}".`,
+        'Pembayaran berhasil',
+        `Setoran Dana Escrow Berhasil: Rp${payload.amount.toLocaleString('id-ID')}`
+      );
+
+      return {
+        ...prev,
+        projects: nextProjects,
+        contracts: nextContracts,
+        contract_milestones: nextMilestones,
+        payment_schedules: nextSchedules,
+        bim_models: nextBimModels,
+        smart_contracts: updatedSmartContracts,
+        transactions: [newTransaction, ...prev.transactions],
+        activity_logs: nextLogs,
+        notifications: nextNotifs,
+      };
+    });
+
+    showAutoSyncToast(
+      `Setoran Dana Escrow Citra sebesar Rp${payload.amount.toLocaleString(
+        'id-ID'
+      )} berhasil dikunci di Smart Contract & tersimpan otomatis di Google Apps Script.`
+    );
   };
 
   const handleUpdateProject = (updated: Project) => {
@@ -739,16 +1092,76 @@ export default function App() {
 
   const handleSubmitProgressReport = (newReportData: Omit<ProgressReport, 'id'>) => {
     setDb((prev) => {
+      const today = new Date().toISOString().split('T')[0];
+      let nextProjects = [...prev.projects];
+      let nextContracts = [...prev.contracts];
+      let nextMilestones = [...prev.contract_milestones];
+      let nextSchedules = [...prev.payment_schedules];
+      let nextBimModels = [...prev.bim_models];
+      let nextSmartContracts = [...prev.smart_contracts];
+
+      let targetProject = nextProjects.find((p) => p.id === newReportData.projectId);
+      if (!targetProject) {
+        const nextNum = nextProjects.length + 1;
+        const createdProject: Project = {
+          id: generateUniqueId('prj'),
+          code: `PRJ-2026-${String(nextNum).padStart(3, '0')}`,
+          name:
+            newReportData.projectName?.trim() ||
+            'Pembangunan Rumah di Gang Mahanggi Tenggarong',
+          category: 'Residensial',
+          description: `Pembangunan proyek konstruksi dengan pemantauan bukti digital & Smart Contract Escrow.`,
+          location: 'Gang Mahanggi, Tenggarong',
+          clientId: 'usr-client',
+          clientName: 'Citra Ayu Deswina Maharani',
+          contractorId: 'usr-contractor',
+          contractorName: 'Muhajirin Kasim',
+          verifikatorId: 'usr-verifier',
+          verifikatorName: 'Ir. Dian Permatasari, MT',
+          contractValue: 100000000,
+          startDate: today,
+          targetEndDate: '2027-05-30',
+          status: 'Dalam pengerjaan',
+          overallProgress: 0,
+          documents: [],
+          photos: [],
+          isDemo: false,
+        };
+        const scaffold = createStandardProjectScaffold(createdProject, nextNum);
+        targetProject = createdProject;
+        nextProjects = [createdProject, ...nextProjects];
+        nextContracts = [scaffold.contract, ...nextContracts];
+        nextMilestones = [...scaffold.milestones, ...nextMilestones];
+        nextSchedules = [...scaffold.schedules, ...nextSchedules];
+        nextBimModels = [scaffold.bimModel, ...nextBimModels];
+        nextSmartContracts = [scaffold.smartContract, ...nextSmartContracts];
+      }
+
+      const projectMilestones = nextMilestones.filter((m) => m.projectId === targetProject!.id);
+      let targetMilestone =
+        projectMilestones.find((m) => m.id === newReportData.milestoneId) ||
+        projectMilestones.find((m) =>
+          m.name.toLowerCase().includes((newReportData.milestoneName || '').toLowerCase())
+        ) ||
+        projectMilestones[0];
+
       const reportId = generateUniqueId('rep');
       const verId = generateUniqueId('ver');
+      const linkedAttachments = newReportData.attachments.map((a) => ({
+        ...a,
+        id: a.id || generateUniqueId('att'),
+        reportId,
+      }));
+
       const newReport: ProgressReport = {
         ...newReportData,
         id: reportId,
-        attachments: newReportData.attachments.map((a) => ({
-          ...a,
-          id: a.id || generateUniqueId('att'),
-          reportId,
-        })),
+        projectId: targetProject.id,
+        projectName: targetProject.name,
+        milestoneId: targetMilestone?.id || newReportData.milestoneId,
+        milestoneName: targetMilestone?.name || newReportData.milestoneName,
+        attachments: linkedAttachments,
+        isDemo: false,
       };
 
       const newVerification = {
@@ -763,44 +1176,84 @@ export default function App() {
         verifierId: 'usr-verifier',
         verifierName: 'Ir. Dian Permatasari, MT',
         verificationDate: newReport.reportDate,
-        notes: 'Menunggu pemeriksaan dokumen lapangan dan kesesuaian objek BIM.',
-        supportingEvidenceSummary: newReport.attachments.map((a) => a.fileName).join(', '),
+        notes: 'Menunggu pemeriksaan bukti digital lapangan dan kesesuaian objek BIM.',
+        supportingEvidenceSummary: linkedAttachments.map((a) => a.fileName).join(', '),
         bimChecked: false,
         status: 'Menunggu pemeriksaan' as const,
-        isDemo: true,
+        isDemo: false,
       };
 
-      const updatedMilestones = prev.contract_milestones.map((m) =>
+      const updatedMilestones = nextMilestones.map((m) =>
         m.id === newReport.milestoneId
           ? { ...m, status: 'Menunggu Verifikasi' as const }
           : m
       );
 
-      const updatedSchedules = prev.payment_schedules.map((s) =>
+      const updatedSchedules = nextSchedules.map((s) =>
         s.milestoneId === newReport.milestoneId && s.status !== 'Berhasil'
           ? { ...s, status: 'Menunggu verifikasi' as const, verificationId: verId }
           : s
       );
 
+      // Also append uploaded photos/docs to the project's photos & documents arrays so they are persisted everywhere
+      const updatedProjects = nextProjects.map((p) => {
+        if (p.id !== targetProject!.id) return p;
+        const addedPhotos = linkedAttachments
+          .filter((a) => a.fileType === 'Foto Dokumentasi')
+          .map((a) => ({
+            id: a.id,
+            caption: `${newReport.milestoneName} — ${a.fileName}`,
+            stage: newReport.milestoneName,
+            uploadedAt: a.uploadedAt,
+            fileDataUrl: a.fileDataUrl,
+          }));
+        const addedDocs = linkedAttachments
+          .filter((a) => a.fileType !== 'Foto Dokumentasi')
+          .map((a) => ({
+            id: a.id,
+            title: a.fileName,
+            type: 'Dokumen Teknis' as const,
+            uploadedAt: a.uploadedAt,
+            size: a.fileSize,
+            fileDataUrl: a.fileDataUrl,
+          }));
+        return {
+          ...p,
+          photos: [...addedPhotos, ...p.photos],
+          documents: [...addedDocs, ...p.documents],
+        };
+      });
+
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
         'SUBMIT_PROGRESS_REPORT',
         'Progress Proyek',
-        `Laporan progres tahapan "${newReport.milestoneName}" (${newReport.submittedPercentage}%) dikirim untuk proyek ${newReport.projectName}.`,
+        `Bukti digital (${linkedAttachments.map((a) => a.fileName).join(', ')}) & laporan progres tahapan "${
+          newReport.milestoneName
+        }" (${newReport.submittedPercentage}%) berhasil diunggah untuk proyek ${newReport.projectName}.`,
         'Permintaan verifikasi',
-        `Laporan Progres Baru: ${newReport.milestoneName}`
+        `Bukti Digital Baru Diupload: ${newReport.milestoneName}`
       );
 
       return {
         ...prev,
-        progress_reports: [newReport, ...prev.progress_reports],
-        verifications: [newVerification, ...prev.verifications],
+        projects: updatedProjects,
+        contracts: nextContracts,
         contract_milestones: updatedMilestones,
         payment_schedules: updatedSchedules,
+        bim_models: nextBimModels,
+        smart_contracts: nextSmartContracts,
+        progress_reports: [newReport, ...prev.progress_reports],
+        progress_attachments: [...linkedAttachments, ...(prev.progress_attachments || [])],
+        verifications: [newVerification, ...prev.verifications],
         activity_logs: nextLogs,
         notifications: nextNotifs,
       };
     });
+
+    showAutoSyncToast(
+      `Bukti data (${newReportData.attachments.length} file) berhasil diupload dari perangkat & tersimpan otomatis di Database Google Apps Script.`
+    );
   };
 
   const handleProcessVerification = (
@@ -967,9 +1420,16 @@ export default function App() {
 
       const updatedSmartContracts = prev.smart_contracts.map((sc) => {
         if (sc.projectId !== targetVer.projectId) return sc;
+        const payoutAmount = autoPaidSchedule
+          ? (autoPaidSchedule as typeof prev.payment_schedules[0]).nominal
+          : 0;
+        const nextReleased = (sc.escrowReleasedAmount || 0) + payoutAmount;
+        const nextLocked = Math.max(0, (sc.escrowTotalDeposited || 0) - nextReleased);
         return {
           ...sc,
           lastTxHash: simHash,
+          escrowReleasedAmount: nextReleased,
+          escrowLockedBalance: nextLocked,
           executionLogs: [
             {
               id: generateUniqueId('scl'),
@@ -982,7 +1442,7 @@ export default function App() {
               status: 'SIMULATED_SUCCESS' as const,
               details:
                 newStatus === 'Disetujui' && approvedPercentage >= 100
-                  ? `Verifikasi tahapan ${targetVer.milestoneName} selesai 100%. Dana otomatis dibayarkan ke rekening MUHAJIRIN KASIM — Bank Mandiri (1480025086508).`
+                  ? `Verifikasi tahapan ${targetVer.milestoneName} selesai 100%. Dana otomatis dibayarkan dari Escrow ke rekening MUHAJIRIN KASIM — Bank Mandiri (1480025086508).`
                   : `Status verifikasi tahapan ${targetVer.milestoneName}: ${newStatus}.`,
             },
             ...sc.executionLogs,
@@ -1291,15 +1751,15 @@ export default function App() {
               localStorage.removeItem(STORAGE_KEY);
               setDb(INITIAL_DATABASE);
               triggerLoadingAnimation(
-                'Mereset Data Proyek...',
-                'Mengembalikan data proyek Pembangunan Rumah di Gang Mahanggi Tenggarong',
-                600
+                'Membersihkan Data ke Mode Input Manual...',
+                'Seluruh data demo dinonaktifkan. Aplikasi siap diisi secara manual.',
+                450
               );
             }}
             className="w-full px-3 py-2 rounded-lg border border-white/15 hover:bg-white/10 text-slate-300 text-xs font-medium flex items-center justify-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Data Demo</span>
+            <span>Reset ke Mode Manual Bersih</span>
           </button>
           <button
             type="button"
@@ -1655,7 +2115,14 @@ export default function App() {
             />
           )}
 
-          {activeMenu === 'escrow' && <EscrowWorkflowView db={db} />}
+          {activeMenu === 'escrow' && (
+            <EscrowWorkflowView
+              db={db}
+              currentUser={currentUser}
+              onDepositEscrow={handleDepositEscrow}
+              onSwitchToCitra={() => handleRoleSwitch('usr-client')}
+            />
+          )}
 
           {activeMenu === 'disputes' && (
             <DisputeManagementView db={db} currentUser={currentUser} />
@@ -1666,6 +2133,7 @@ export default function App() {
               db={db}
               currentUser={currentUser}
               onExecuteSimulatedPayment={handleExecuteSimulatedPayment}
+              onOpenEscrowMenu={() => setActiveMenu('escrow')}
               onUpdateSmartContractConfig={(updatedSc: SmartContractConfig) => {
                 setDb((prev) => ({
                   ...prev,

@@ -185,7 +185,7 @@ export const AuditTrailProtectedView: React.FC<{
       };
     });
 
-    return [...SEEDED_PROTECTED_AUDIT_ROWS, ...liveConverted];
+    return liveConverted;
   }, [db.activity_logs]);
 
   const filteredRows = useMemo(() => {

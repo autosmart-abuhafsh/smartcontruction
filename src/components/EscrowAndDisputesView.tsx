@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Cpu,
   Scale,
@@ -7,13 +7,40 @@ import {
   X,
   MessageSquarePlus,
   ShieldAlert,
+  Wallet,
+  Landmark,
+  FileCheck2,
+  PlusCircle,
+  Cloud,
+  Eye,
+  Lock,
 } from 'lucide-react';
-import { SmartBuildDatabase, User } from '../types/smartbuild';
-import { formatRupiah, generateUniqueId } from '../utils/calculations';
+import { EscrowDepositRecord, SmartBuildDatabase, User } from '../types/smartbuild';
+import {
+  calculateEscrowSummary,
+  formatDateID,
+  formatRupiah,
+  generateUniqueId,
+  readAndCompressUploadedFile,
+} from '../utils/calculations';
 
-/* ============================================================================
- * MODUL ESCROW MANAGEMENT & WORKFLOW SMART CONTRACT H0-H200 [DEMO SIMULATION]
- * ========================================================================== */
+export interface EscrowDepositSubmitPayload {
+  projectId: string;
+  createNewProject?: boolean;
+  newProjectName?: string;
+  newProjectLocation?: string;
+  newProjectContractValue?: number;
+  depositorName: string;
+  depositorRole: string;
+  amount: number;
+  paymentMethod: string;
+  sourceBank: string;
+  sourceAccountNumber: string;
+  notes: string;
+  proofFileName?: string;
+  proofFileSize?: string;
+  proofDataUrl?: string;
+}
 
 type EscrowStateMachineCode =
   | 'H0_DEPOSIT'
@@ -24,274 +51,501 @@ type EscrowStateMachineCode =
   | 'BRANCH_A2_H190_OBJECTION_PROVEN'
   | 'BRANCH_A3_H195_REPAIR_VALIDATED';
 
-interface EscrowStageItem {
-  id: string;
-  projectKey: string;
-  label: string;
-  weightPct: number;
-  nominal: number;
-  stateCode: EscrowStateMachineCode;
-  positionDay: string;
-}
-
-interface EscrowProjectPreset {
-  key: string;
-  name: string;
-  totalDeposit: number;
-  lockedBalance: number;
-  releasedAmount: number;
-  contractAddress: string;
-  contractStateLabel: string;
-}
-
-const ESCROW_PROJECT_PRESETS: EscrowProjectPreset[] = [
-  {
-    key: 'aula',
-    name: 'Pembangunan Gedung Aula',
-    totalDeposit: 450000000,
-    lockedBalance: 337500000,
-    releasedAmount: 112500000,
-    contractAddress: '0xDEMO71C94F2A8E3B9D10293847...',
-    contractStateLabel: 'SEBAGIAN_DICAIRKAN',
-  },
-  {
-    key: 'mahanggi',
-    name: 'Pembangunan Rumah di Gang Mahanggi Tenggarong',
-    totalDeposit: 100000000,
-    lockedBalance: 45000000,
-    releasedAmount: 55000000,
-    contractAddress: '0xDEMO88B2E41F90C12A75349182...',
-    contractStateLabel: 'SEBAGIAN_DICAIRKAN',
-  },
-  {
-    key: 'kantor',
-    name: 'Renovasi Kantor Pusat',
-    totalDeposit: 320000000,
-    lockedBalance: 224000000,
-    releasedAmount: 96000000,
-    contractAddress: '0xDEMO54A19C83D7E20491827364...',
-    contractStateLabel: 'SEBAGIAN_DICAIRKAN',
-  },
-];
-
-const INITIAL_ESCROW_STAGES: EscrowStageItem[] = [
-  {
-    id: 'esc-aula-2',
-    projectKey: 'aula',
-    label: 'Tahap 2: Struktur Bangunan (30%)',
-    weightPct: 30,
-    nominal: 135000000,
-    stateCode: 'H180_H185_VALIDATION',
-    positionDay: 'H185',
-  },
-  {
-    id: 'esc-aula-1',
-    projectKey: 'aula',
-    label: 'Tahap 1: Pekerjaan Pondasi K-350 (25%)',
-    weightPct: 25,
-    nominal: 112500000,
-    stateCode: 'BRANCH_A1_H188_MUTUAL_RELEASE',
-    positionDay: 'H188',
-  },
-  {
-    id: 'esc-aula-3',
-    projectKey: 'aula',
-    label: 'Tahap 3: Dinding & Rangka Atap (25%)',
-    weightPct: 25,
-    nominal: 112500000,
-    stateCode: 'H0_H180_EXECUTION_EVIDENCE',
-    positionDay: 'H180',
-  },
-  {
-    id: 'esc-mahanggi-3',
-    projectKey: 'mahanggi',
-    label: 'Tahap 3: Dinding dan Atap (25%)',
-    weightPct: 25,
-    nominal: 25000000,
-    stateCode: 'H180_H185_VALIDATION',
-    positionDay: 'H185',
-  },
-  {
-    id: 'esc-mahanggi-2',
-    projectKey: 'mahanggi',
-    label: 'Tahap 2: Struktur (30%)',
-    weightPct: 30,
-    nominal: 30000000,
-    stateCode: 'BRANCH_A1_H188_MUTUAL_RELEASE',
-    positionDay: 'H188',
-  },
-  {
-    id: 'esc-mahanggi-1',
-    projectKey: 'mahanggi',
-    label: 'Tahap 1: Pondasi (25%)',
-    weightPct: 25,
-    nominal: 25000000,
-    stateCode: 'BRANCH_A1_H188_MUTUAL_RELEASE',
-    positionDay: 'H188',
-  },
-  {
-    id: 'esc-kantor-2',
-    projectKey: 'kantor',
-    label: 'Tahap 2: Struktur Balok (30%)',
-    weightPct: 30,
-    nominal: 96000000,
-    stateCode: 'BRANCH_A2_H190_OBJECTION_PROVEN',
-    positionDay: 'H190',
-  },
-];
-
 interface EscrowWorkflowViewProps {
   db: SmartBuildDatabase;
+  currentUser?: User;
+  onDepositEscrow?: (payload: EscrowDepositSubmitPayload) => void;
+  onSwitchToCitra?: () => void;
 }
 
-export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) => {
-  const [selectedProjectKey, setSelectedProjectKey] = useState<string>('aula');
-  const [stages, setStages] = useState<EscrowStageItem[]>(INITIAL_ESCROW_STAGES);
-  const [selectedStageId, setSelectedStageId] = useState<string>('esc-aula-2');
+export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
+  db,
+  currentUser,
+  onDepositEscrow,
+  onSwitchToCitra,
+}) => {
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    () => db.projects[0]?.id || ''
+  );
+  const [selectedMilestoneId, setSelectedMilestoneId] = useState<string>('');
+  const [stageStateOverrides, setStageStateOverrides] = useState<
+    Record<string, { stateCode: EscrowStateMachineCode; positionDay: string }>
+  >({});
   const [simulationNotice, setSimulationNotice] = useState<string | null>(null);
 
-  const projectStages = stages.filter((s) => s.projectKey === selectedProjectKey);
-  const activeStage =
-    projectStages.find((s) => s.id === selectedStageId) || projectStages[0];
+  // Escrow Deposit Modal / Form State for Citra
+  const [showDepositModal, setShowDepositModal] = useState<boolean>(false);
+  const [createNewProjectInEscrow, setCreateNewProjectInEscrow] = useState<boolean>(
+    () => db.projects.length === 0
+  );
+  const [newProjectName, setNewProjectName] = useState<string>(
+    'Pembangunan Rumah di Gang Mahanggi Tenggarong'
+  );
+  const [newProjectLocation, setNewProjectLocation] = useState<string>(
+    'Gang Mahanggi, Tenggarong, Kutai Kartanegara'
+  );
+  const [newProjectValue, setNewProjectValue] = useState<number>(100000000);
+  const [depositorName, setDepositorName] = useState<string>('Citra Ayu Deswina Maharani');
+  const [depositorRole, setDepositorRole] = useState<string>(
+    'Akun Citra (Pengguna Jasa / Penyedia Dana Escrow)'
+  );
+  const [depositAmount, setDepositAmount] = useState<number>(100000000);
+  const [paymentMethod, setPaymentMethod] = useState<string>(
+    'Escrow Smart Contract Vault (Transfer Bank Mandiri)'
+  );
+  const [sourceBank, setSourceBank] = useState<string>('Bank Mandiri');
+  const [sourceAccountNumber, setSourceAccountNumber] = useState<string>(
+    '1480098877665 a.n. CITRA AYU DESWINA MAHARANI'
+  );
+  const [depositNotes, setDepositNotes] = useState<string>(
+    'Setoran dana metode Escrow H0 ke Smart Contract untuk penjaminan pembayaran tahapan konstruksi.'
+  );
+  const [proofFile, setProofFile] = useState<{
+    fileName: string;
+    fileSize: string;
+    fileDataUrl: string;
+  } | null>(null);
+  const [isUploadingProof, setIsUploadingProof] = useState<boolean>(false);
+  const [depositError, setDepositError] = useState<string | null>(null);
+  const [previewDeposit, setPreviewDeposit] = useState<EscrowDepositRecord | null>(null);
 
-  // Calculate dynamic values for Rumah Gang Mahanggi if selected
-  const mahanggiPaid = db.payment_schedules
-    .filter((s) => s.projectId === 'prj-001' && s.status === 'Berhasil')
-    .reduce((sum, s) => sum + s.nominal, 0);
-  const mahanggiTotal = db.projects[0]?.contractValue || 100000000;
-
-  const basePreset =
-    ESCROW_PROJECT_PRESETS.find((p) => p.key === selectedProjectKey) ||
-    ESCROW_PROJECT_PRESETS[0];
-
-  const activePreset: EscrowProjectPreset =
-    selectedProjectKey === 'mahanggi'
-      ? {
-          ...basePreset,
-          totalDeposit: mahanggiTotal,
-          releasedAmount: mahanggiPaid,
-          lockedBalance: Math.max(0, mahanggiTotal - mahanggiPaid),
-        }
-      : basePreset;
-
-  const handleProjectChange = (nextKey: string) => {
-    setSelectedProjectKey(nextKey);
-    const firstStage = stages.find((s) => s.projectKey === nextKey);
-    if (firstStage) {
-      setSelectedStageId(firstStage.id);
+  useEffect(() => {
+    if (db.projects.length > 0 && !db.projects.some((p) => p.id === selectedProjectId)) {
+      setSelectedProjectId(db.projects[0].id);
     }
+    if (db.projects.length > 0) {
+      setCreateNewProjectInEscrow(false);
+    } else {
+      setCreateNewProjectInEscrow(true);
+    }
+  }, [db.projects, selectedProjectId]);
+
+  const activeProject =
+    db.projects.find((p) => p.id === selectedProjectId) || db.projects[0] || null;
+  const activeSmartContract = activeProject
+    ? db.smart_contracts.find((sc) => sc.projectId === activeProject.id) || null
+    : db.smart_contracts[0] || null;
+  const projectMilestones = activeProject
+    ? db.contract_milestones.filter((m) => m.projectId === activeProject.id)
+    : [];
+  const projectSchedules = activeProject
+    ? db.payment_schedules.filter((s) => s.projectId === activeProject.id)
+    : [];
+
+  useEffect(() => {
+    if (
+      projectMilestones.length > 0 &&
+      !projectMilestones.some((m) => m.id === selectedMilestoneId)
+    ) {
+      setSelectedMilestoneId(projectMilestones[0].id);
+    }
+  }, [projectMilestones, selectedMilestoneId]);
+
+  const escrowMetrics = calculateEscrowSummary(activeSmartContract, projectSchedules);
+  const allEscrowDeposits: EscrowDepositRecord[] = db.smart_contracts.flatMap(
+    (sc) => sc.escrowDeposits || []
+  );
+  const activeProjectDeposits: EscrowDepositRecord[] =
+    activeSmartContract?.escrowDeposits || allEscrowDeposits;
+
+  const activeMilestone =
+    projectMilestones.find((m) => m.id === selectedMilestoneId) || projectMilestones[0] || null;
+
+  const defaultStateForMilestone = (
+    ms: typeof activeMilestone
+  ): { stateCode: EscrowStateMachineCode; positionDay: string } => {
+    if (!ms) {
+      return {
+        stateCode: escrowMetrics.totalDeposited > 0 ? 'H0_DEPOSIT' : 'H0_DEPOSIT',
+        positionDay: 'H0',
+      };
+    }
+    if (ms.status === 'Selesai' || ms.realizedProgress >= 100) {
+      return { stateCode: 'BRANCH_A1_H188_MUTUAL_RELEASE', positionDay: 'H188' };
+    }
+    if (ms.status === 'Menunggu Verifikasi') {
+      return { stateCode: 'H180_H185_VALIDATION', positionDay: 'H185' };
+    }
+    if (ms.status === 'Dalam Proses') {
+      return { stateCode: 'H0_H180_EXECUTION_EVIDENCE', positionDay: 'H180' };
+    }
+    return { stateCode: 'H0_DEPOSIT', positionDay: 'H0' };
   };
+
+  const currentStageOverride = activeMilestone
+    ? stageStateOverrides[activeMilestone.id] || defaultStateForMilestone(activeMilestone)
+    : stageStateOverrides['global'] || { stateCode: 'H0_DEPOSIT', positionDay: 'H0' };
+
+  const currentCode = currentStageOverride.stateCode;
+  const currentDay = currentStageOverride.positionDay;
 
   const triggerStateSimulation = (
     nextState: EscrowStateMachineCode,
     nextDay: string,
     description: string
   ) => {
-    if (!activeStage) return;
-    setStages((prev) =>
-      prev.map((s) =>
-        s.id === activeStage.id
-          ? { ...s, stateCode: nextState, positionDay: nextDay }
-          : s
-      )
-    );
+    const key = activeMilestone?.id || 'global';
+    setStageStateOverrides((prev) => ({
+      ...prev,
+      [key]: { stateCode: nextState, positionDay: nextDay },
+    }));
+    const label = activeMilestone
+      ? `Tahap ${activeMilestone.order}: ${activeMilestone.name}`
+      : 'Escrow Smart Contract';
     setSimulationNotice(
-      `[State Machine Updated] ${activeStage.label} -> Posisi ${nextDay} (${nextState}): ${description}`
+      `[State Machine Updated] ${label} -> Posisi ${nextDay} (${nextState}): ${description}`
     );
   };
 
-  const currentCode = activeStage?.stateCode || 'H180_H185_VALIDATION';
-  const currentDay = activeStage?.positionDay || 'H185';
+  const handleOpenDepositModal = () => {
+    setDepositError(null);
+    if (activeProject) {
+      setCreateNewProjectInEscrow(false);
+      setDepositAmount(activeProject.contractValue || 100000000);
+    } else {
+      setCreateNewProjectInEscrow(true);
+      setDepositAmount(newProjectValue || 100000000);
+    }
+    setShowDepositModal(true);
+  };
+
+  const handleProofFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingProof(true);
+    setDepositError(null);
+    try {
+      const processed = await readAndCompressUploadedFile(file);
+      setProofFile({
+        fileName: processed.fileName,
+        fileSize: processed.fileSize,
+        fileDataUrl: processed.fileDataUrl,
+      });
+    } catch {
+      setDepositError('Gagal membaca file bukti transfer. Silakan coba pilih file lain.');
+    } finally {
+      setIsUploadingProof(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSubmitEscrowDeposit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!depositAmount || depositAmount <= 0) {
+      setDepositError('Masukkan nominal setoran dana Escrow yang valid (lebih dari Rp 0).');
+      return;
+    }
+    if (createNewProjectInEscrow && !newProjectName.trim()) {
+      setDepositError('Masukkan nama proyek konstruksi untuk kontrak Escrow ini.');
+      return;
+    }
+
+    if (onDepositEscrow) {
+      onDepositEscrow({
+        projectId: createNewProjectInEscrow ? '' : activeProject?.id || '',
+        createNewProject: createNewProjectInEscrow || !activeProject,
+        newProjectName: newProjectName.trim(),
+        newProjectLocation: newProjectLocation.trim() || 'Tenggarong, Kutai Kartanegara',
+        newProjectContractValue: Math.max(depositAmount, Number(newProjectValue) || depositAmount),
+        depositorName: depositorName.trim() || 'Citra Ayu Deswina Maharani',
+        depositorRole: depositorRole.trim() || 'Akun Citra (Penyedia Dana Escrow)',
+        amount: Number(depositAmount),
+        paymentMethod,
+        sourceBank: sourceBank.trim() || 'Bank Mandiri',
+        sourceAccountNumber: sourceAccountNumber.trim() || '1480098877665',
+        notes:
+          depositNotes.trim() ||
+          'Setoran dana metode Escrow ke Smart Contract oleh Citra Ayu Deswina Maharani.',
+        proofFileName: proofFile?.fileName,
+        proofFileSize: proofFile?.fileSize,
+        proofDataUrl: proofFile?.fileDataUrl,
+      });
+    }
+
+    setShowDepositModal(false);
+    setProofFile(null);
+    setSimulationNotice(
+      `Setoran Dana Escrow sebesar ${formatRupiah(
+        Number(depositAmount)
+      )} oleh ${depositorName} berhasil dikunci di Smart Contract Escrow & tersimpan otomatis ke Google Apps Script!`
+    );
+  };
 
   return (
     <div className="space-y-5">
-      {/* Top Header Bar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-2xs">
+      {/* Top Header Bar + Tombol Setor Dana Escrow Citra */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-2xs">
         <div className="flex items-start sm:items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
             <Cpu className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white">
-              Escrow Management &amp; Workflow Smart Contract H0–H200 [DEMO SIMULATION]
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white">
+                Escrow Management &amp; Setoran Dana Smart Contract (H0–H200)
+              </h1>
+              <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
+                METODE ESCROW AKTIF
+              </span>
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Simulasi penyimpanan dana Escrow dan State Machine alur keputusan H0–H200 sesuai
-              diagram konsep klien.
+              Setorkan dana proyek ke Smart Contract dengan metode Escrow (Akun Citra Ayu Deswina
+              Maharani). Dana dikunci aman di Smart Contract dan otomatis cair bertahap setelah
+              verifikasi pekerjaan selesai.
             </p>
           </div>
         </div>
 
-        <select
-          aria-label="Pilih Proyek Escrow Smart Contract"
-          value={selectedProjectKey}
-          onChange={(e) => handleProjectChange(e.target.value)}
-          className="px-3.5 py-2.5 text-xs sm:text-sm font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white min-w-[230px]"
-        >
-          <option value="aula">Pembangunan Gedung Aula</option>
-          <option value="mahanggi">Pembangunan Rumah di Gang Mahanggi Tenggarong</option>
-          <option value="kantor">Renovasi Kantor Pusat</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {db.projects.length > 0 && (
+            <select
+              aria-label="Pilih Proyek Escrow Smart Contract"
+              value={activeProject?.id || ''}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="px-3.5 py-2.5 text-xs sm:text-sm font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white min-w-[220px]"
+            >
+              {db.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({formatRupiah(p.contractValue)})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={handleOpenDepositModal}
+            className="px-4 py-2.5 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
+          >
+            <Wallet className="w-4 h-4 shrink-0" />
+            <span>+ Setor Dana ke Smart Contract (Escrow Citra)</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Panel Khusus Akun Citra — Setoran Dana Metode Escrow */}
+      <div className="bg-gradient-to-r from-[#071D49] via-[#0B2B68] to-[#064E3B] text-white rounded-xl p-4 sm:p-5 border border-emerald-500/30 shadow-md">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-400/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
+              <Lock className="w-3 h-3" />
+              <span>FITUR SETOR DANA METODE ESCROW — AKUN CITRA AYU DESWINA MAHARANI</span>
+            </div>
+            <h2 className="text-sm sm:text-base font-bold text-white">
+              Penyetoran Dana Konstruksi ke Smart Contract Escrow Vault (H0)
+            </h2>
+            <p className="text-xs text-blue-100 leading-relaxed max-w-3xl">
+              Melalui fitur ini, akun <strong>Citra Ayu Deswina Maharani</strong> dapat menyetorkan
+              dana kontrak ke dalam <strong>Smart Contract Escrow</strong> beserta upload bukti
+              setoran dari HP atau Komputer. Seluruh transaksi setoran Escrow otomatis tercatat di
+              Blockchain Ledger dan tersimpan otomatis di <strong>Google Apps Script</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {currentUser && currentUser.id !== 'usr-client' && onSwitchToCitra && (
+              <button
+                type="button"
+                onClick={onSwitchToCitra}
+                className="px-3.5 py-2 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                Aktifkan Akun Citra Sekarang
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleOpenDepositModal}
+              className="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-md transition-colors cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Setor Dana Escrow Sekarang</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {simulationNotice && (
         <div
           role="status"
-          className="p-3.5 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-xs text-sky-900 dark:text-sky-200 flex items-center justify-between gap-2"
+          className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2"
         >
-          <span className="font-mono font-semibold">{simulationNotice}</span>
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="font-semibold">{simulationNotice}</span>
+          </div>
           <button
             type="button"
             onClick={() => setSimulationNotice(null)}
-            className="text-sky-700 dark:text-sky-300 font-bold"
-            aria-label="Tutup pesan simulasi"
+            className="text-emerald-700 dark:text-emerald-300 font-bold"
+            aria-label="Tutup pesan"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* 4 KPI Summary Cards matching image_2d88749b.png */}
+      {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 shadow-2xs space-y-1.5">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Total Setoran Escrow (H0)
+            Total Setoran Escrow (H0 — Citra)
           </div>
           <div className="text-lg sm:text-xl font-bold font-mono text-[#0F172A] dark:text-white">
-            Rp {activePreset.totalDeposit.toLocaleString('id-ID')}
+            {formatRupiah(escrowMetrics.totalDeposited)}
           </div>
-          <div className="text-[11px] font-mono text-slate-400">[SIMULASI DEMO]</div>
+          <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+            {escrowMetrics.depositsCount}x Transaksi Setoran Escrow
+          </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 shadow-2xs space-y-1.5">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Saldo Dana Ditahan (Terkunci)
+            Saldo Dana Ditahan (Terkunci di Escrow)
           </div>
           <div className="text-lg sm:text-xl font-bold font-mono text-[#D97706]">
-            Rp {activePreset.lockedBalance.toLocaleString('id-ID')}
+            {formatRupiah(escrowMetrics.lockedBalance)}
           </div>
-          <div className="text-[11px] text-slate-400">Dijaga oleh Rule Engine</div>
+          <div className="text-[11px] text-slate-400">Dijaga oleh Smart Contract Rule Engine</div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 shadow-2xs space-y-1.5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Total Dana Dicairkan</div>
           <div className="text-lg sm:text-xl font-bold font-mono text-[#059669]">
-            Rp {activePreset.releasedAmount.toLocaleString('id-ID')}
+            {formatRupiah(escrowMetrics.totalReleased)}
           </div>
-          <div className="text-[11px] text-slate-400">Lulus Verifikasi &amp; MFA</div>
+          <div className="text-[11px] text-slate-400">
+            Ke Bank Mandiri 1480025086508 (Muhajirin Kasim)
+          </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 shadow-2xs space-y-1.5">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Alamat Smart Contract [DEMO]
+            Alamat Smart Contract Escrow
           </div>
           <div className="text-xs font-mono font-bold text-[#0369A1] dark:text-sky-400 truncate pt-1">
-            {activePreset.contractAddress}
+            {activeSmartContract?.contractAddress ||
+              '0xESCROW_VAULT_MANDIRI_1480025086508 (Siap Setor)'}
           </div>
           <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            {activePreset.contractStateLabel}
+            {escrowMetrics.totalDeposited > 0
+              ? escrowMetrics.totalReleased > 0
+                ? 'SEBAGIAN_DICAIRKAN'
+                : 'DANA_ESCROW_TERKUNCI_H0'
+              : 'MENUNGGU_SETORAN_ESCROW_H0'}
           </div>
         </div>
+      </div>
+
+      {/* Tabel Riwayat Setoran Dana Escrow (Citra) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white flex items-center gap-2">
+              <Landmark className="w-4 h-4 text-emerald-600" />
+              <span>Riwayat Setoran Dana ke Smart Contract (Metode Escrow — Citra)</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Daftar setoran dana Escrow yang telah disetorkan ke dalam Smart Contract dan
+              tersimpan otomatis di Google Apps Script.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenDepositModal}
+            className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-blue-600 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+          >
+            <PlusCircle className="w-3.5 h-3.5" />
+            <span>Tambah Setoran Escrow</span>
+          </button>
+        </div>
+
+        {activeProjectDeposits.length === 0 ? (
+          <div className="p-6 text-center rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-300 dark:border-slate-700 space-y-2.5">
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              Belum Ada Setoran Dana Escrow pada Proyek Ini
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
+              Klik tombol <strong>+ Setor Dana ke Smart Contract (Escrow Citra)</strong> untuk
+              menyetorkan dana ke aplikasi Smart Contract dengan metode Escrow.
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenDepositModal}
+              className="px-4 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Setor Dana Escrow Sekarang</span>
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-800/50">
+                  <th className="py-2.5 px-3 font-semibold">ID &amp; Tanggal</th>
+                  <th className="py-2.5 px-3 font-semibold">Penyetor Dana</th>
+                  <th className="py-2.5 px-3 font-semibold">Proyek &amp; Metode Escrow</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Nominal Setoran</th>
+                  <th className="py-2.5 px-3 font-semibold">Bukti Upload</th>
+                  <th className="py-2.5 px-3 font-semibold">Status &amp; TxHash</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {activeProjectDeposits.map((dep) => (
+                  <tr key={dep.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                    <td className="py-3 px-3 font-mono">
+                      <div className="font-bold text-slate-900 dark:text-white">{dep.id}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {formatDateID(dep.depositDate)}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {dep.depositorName}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {dep.sourceBank} · {dep.sourceAccountNumber}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="font-semibold text-slate-900 dark:text-white">
+                        {dep.projectName}
+                      </div>
+                      <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                        {dep.paymentMethod}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                      {formatRupiah(dep.amount)}
+                    </td>
+                    <td className="py-3 px-3">
+                      {dep.proofFileName ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDeposit(dep)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-[#1264F4] dark:text-blue-300 font-semibold hover:underline cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span className="truncate max-w-[140px]">{dep.proofFileName}</span>
+                        </button>
+                      ) : (
+                        <span className="text-slate-400">Tercatat Digital</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
+                        <CheckCircle2 className="w-3 h-3" />
+                        {dep.status}
+                      </span>
+                      <div className="font-mono text-[10px] text-slate-400 truncate max-w-[140px] mt-0.5">
+                        {dep.txHash}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* DIAGRAM STATE MACHINE ALUR SMART CONTRACT (H0 s/d H200) */}
@@ -299,7 +553,7 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
         <div className="space-y-3 pb-4 border-b border-slate-200/80 dark:border-slate-800">
           <div>
             <h2 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white">
-              Diagram State Machine Alur Smart Contract (H0 s/d H200)
+              Diagram State Machine Alur Smart Contract Escrow (H0 s/d H200)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Pilih tahapan pembayaran untuk melihat posisi state machine dan menguji cabang
@@ -307,30 +561,35 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
             </p>
           </div>
 
-          <select
-            aria-label="Pilih tahapan pembayaran state machine"
-            value={activeStage?.id || ''}
-            onChange={(e) => setSelectedStageId(e.target.value)}
-            className="w-full md:w-[520px] px-3.5 py-2.5 text-xs sm:text-sm font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-          >
-            {projectStages.map((stg) => (
-              <option key={stg.id} value={stg.id}>
-                {stg.label} — Posisi: {stg.positionDay} ({stg.stateCode})
-              </option>
-            ))}
-          </select>
+          {projectMilestones.length > 0 && (
+            <select
+              aria-label="Pilih tahapan pembayaran state machine"
+              value={activeMilestone?.id || ''}
+              onChange={(e) => setSelectedMilestoneId(e.target.value)}
+              className="w-full md:w-[520px] px-3.5 py-2.5 text-xs sm:text-sm font-semibold border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+            >
+              {projectMilestones.map((ms) => {
+                const st = stageStateOverrides[ms.id] || defaultStateForMilestone(ms);
+                return (
+                  <option key={ms.id} value={ms.id}>
+                    Tahap {ms.order}: {ms.name} ({ms.weightPercentage}% /{' '}
+                    {formatRupiah(ms.nominalValue)}) — Posisi: {st.positionDay} ({st.stateCode})
+                  </option>
+                );
+              })}
+            </select>
+          )}
         </div>
 
         {/* ROW 1: 4 State Cards (H0, H0-H180, H180-H185, CABANG B) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* Card 1: H0 */}
           <button
             type="button"
             onClick={() =>
               triggerStateSimulation(
                 'H0_DEPOSIT',
                 'H0',
-                'Pengguna jasa menyetorkan dana penuh ke Smart Contract Escrow.'
+                'Citra menyetorkan dana ke Smart Contract dengan metode Escrow.'
               )
             }
             className={`text-left p-4 rounded-xl border transition-all space-y-1.5 ${
@@ -340,14 +599,13 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
             }`}
           >
             <div className="font-mono font-bold text-xs text-[#0F172A] dark:text-white">
-              1. H0 — Setoran Dana
+              1. H0 — Setoran Dana Escrow (Citra)
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Pengguna jasa menyetorkan dana ke Smart Contract Escrow.
+              Citra menyetorkan dana ke Smart Contract menggunakan metode Escrow.
             </p>
           </button>
 
-          {/* Card 2: H0-H180 */}
           <button
             type="button"
             onClick={() =>
@@ -364,14 +622,13 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
             }`}
           >
             <div className="font-mono font-bold text-xs text-[#0F172A] dark:text-white">
-              2. H0–H180 — Pelaksanaan &amp; Bukti
+              2. H0–H180 — Pelaksanaan &amp; Upload Bukti
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Periode pelaksanaan pekerjaan &amp; maksimal H180 penilaian bukti digital.
+              Periode pelaksanaan pekerjaan &amp; upload bukti digital dari HP/Komputer.
             </p>
           </button>
 
-          {/* Card 3: H180-H185 */}
           <button
             type="button"
             onClick={() =>
@@ -395,7 +652,6 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
             </p>
           </button>
 
-          {/* Card 4: CABANG B (H185) */}
           <button
             type="button"
             onClick={() =>
@@ -420,9 +676,8 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
           </button>
         </div>
 
-        {/* ROW 2: 3 Branch Cards (CABANG A.1, CABANG A.2, CABANG A.3) */}
+        {/* ROW 2: 3 Branch Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          {/* CABANG A.1 (H188) */}
           <button
             type="button"
             onClick={() =>
@@ -447,7 +702,6 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
             </p>
           </button>
 
-          {/* CABANG A.2 (H190 -> H195 -> H200) */}
           <button
             type="button"
             onClick={() =>
@@ -472,7 +726,6 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
             </p>
           </button>
 
-          {/* CABANG A.3 (H195) */}
           <button
             type="button"
             onClick={() =>
@@ -497,13 +750,15 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
           </button>
         </div>
 
-        {/* DARK SIMULATION CONTROL BAR matching image_3396cf65.png */}
+        {/* DARK SIMULATION CONTROL BAR */}
         <div className="p-4 sm:p-5 rounded-xl bg-[#0F172A] text-white space-y-3.5 border border-slate-800">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
             <div className="text-slate-300">
               Tahap Aktif:{' '}
               <strong className="text-white font-bold">
-                {activeStage?.label || 'Tahap 2: Struktur Bangunan (30%)'}
+                {activeMilestone
+                  ? `Tahap ${activeMilestone.order}: ${activeMilestone.name} (${activeMilestone.weightPercentage}%)`
+                  : 'Escrow Smart Contract H0'}
               </strong>
             </div>
             <div className="font-mono font-bold text-[#38BDF8]">
@@ -584,6 +839,402 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({ db }) =>
           </div>
         </div>
       </div>
+
+      {/* MODAL SETOR DANA KE SMART CONTRACT (METODE ESCROW — AKUN CITRA) */}
+      {showDepositModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-6 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  METODE ESCROW SMART CONTRACT (H0)
+                </span>
+                <h2 className="text-base sm:text-lg font-bold text-[#071D49] dark:text-white">
+                  Setor Dana ke Smart Contract — Akun Citra
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDepositModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {depositError && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 font-semibold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>{depositError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitEscrowDeposit} className="space-y-4 text-xs">
+              {/* Project Selection or Instant New Project Creation */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
+                    1. Proyek Tujuan Setoran Escrow
+                  </span>
+                  {db.projects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCreateNewProjectInEscrow((v) => !v)}
+                      className="text-[11px] font-bold text-[#1264F4] dark:text-blue-400 hover:underline"
+                    >
+                      {createNewProjectInEscrow
+                        ? 'Pilih Proyek yang Sudah Ada'
+                        : '+ Buat Proyek Baru Sekaligus Setor'}
+                    </button>
+                  )}
+                </div>
+
+                {!createNewProjectInEscrow && db.projects.length > 0 ? (
+                  <div>
+                    <label
+                      htmlFor="escrow-project-select"
+                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Pilih Proyek Konstruksi
+                    </label>
+                    <select
+                      id="escrow-project-select"
+                      value={activeProject?.id || ''}
+                      onChange={(e) => {
+                        setSelectedProjectId(e.target.value);
+                        const found = db.projects.find((p) => p.id === e.target.value);
+                        if (found) setDepositAmount(found.contractValue);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                    >
+                      {db.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} — Nilai Kontrak: {formatRupiah(p.contractValue)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label
+                        htmlFor="escrow-new-project-name"
+                        className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        Nama Proyek Konstruksi Baru
+                      </label>
+                      <input
+                        id="escrow-new-project-name"
+                        type="text"
+                        required
+                        value={newProjectName}
+                        onChange={(e) => setNewProjectName(e.target.value)}
+                        placeholder="Contoh: Pembangunan Rumah di Gang Mahanggi Tenggarong"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label
+                          htmlFor="escrow-new-project-loc"
+                          className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Lokasi Proyek
+                        </label>
+                        <input
+                          id="escrow-new-project-loc"
+                          type="text"
+                          value={newProjectLocation}
+                          onChange={(e) => setNewProjectLocation(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="escrow-new-project-val"
+                          className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                        >
+                          Nilai Kontrak Proyek (Rp)
+                        </label>
+                        <input
+                          id="escrow-new-project-val"
+                          type="number"
+                          min={1000000}
+                          value={newProjectValue}
+                          onChange={(e) => {
+                            const val = Number(e.target.value) || 0;
+                            setNewProjectValue(val);
+                            setDepositAmount(val);
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Depositor Info (Citra) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="escrow-depositor-name"
+                    className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Nama Akun Penyetor Dana Escrow
+                  </label>
+                  <input
+                    id="escrow-depositor-name"
+                    type="text"
+                    required
+                    value={depositorName}
+                    onChange={(e) => setDepositorName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="escrow-depositor-role"
+                    className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Peran Penyetor
+                  </label>
+                  <input
+                    id="escrow-depositor-role"
+                    type="text"
+                    value={depositorRole}
+                    onChange={(e) => setDepositorRole(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Nominal & Quick Presets */}
+              <div>
+                <label
+                  htmlFor="escrow-deposit-amount"
+                  className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Nominal Setoran Dana ke Smart Contract Escrow (Rp)
+                </label>
+                <input
+                  id="escrow-deposit-amount"
+                  type="number"
+                  min={100000}
+                  required
+                  value={depositAmount}
+                  onChange={(e) => setDepositAmount(Number(e.target.value))}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/30 text-slate-900 dark:text-white font-mono text-base font-extrabold"
+                />
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <span className="text-[11px] text-slate-500">Pilih Cepat:</span>
+                  {[25000000, 30000000, 50000000, 100000000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setDepositAmount(amt)}
+                      className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-emerald-50 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      {formatRupiah(amt)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Payment Method & Source Bank */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="escrow-method"
+                    className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Metode Setoran Escrow
+                  </label>
+                  <select
+                    id="escrow-method"
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                  >
+                    <option value="Escrow Smart Contract Vault (Transfer Bank Mandiri)">
+                      Escrow Smart Contract Vault (Transfer Bank Mandiri)
+                    </option>
+                    <option value="Escrow Smart Contract Vault (Virtual Account Konstruksi)">
+                      Escrow Smart Contract Vault (Virtual Account Konstruksi)
+                    </option>
+                    <option value="Escrow Smart Contract Ledger H0 (Auto-Lock Multi-Termin)">
+                      Escrow Smart Contract Ledger H0 (Auto-Lock Multi-Termin)
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="escrow-source-account"
+                    className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Rekening Sumber Penyetor (Citra)
+                  </label>
+                  <input
+                    id="escrow-source-account"
+                    type="text"
+                    value={sourceAccountNumber}
+                    onChange={(e) => setSourceAccountNumber(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Upload Bukti Setoran / Transfer dari HP atau Komputer */}
+              <div className="p-3.5 rounded-xl border-2 border-dashed border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-[#071D49] dark:text-white flex items-center gap-1.5">
+                      <Upload className="w-4 h-4 text-emerald-600" />
+                      <span>Upload Bukti Setoran / Transfer Escrow (HP / Komputer)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Opsional: Unggah foto/resi bukti setoran dana Escrow (JPG, PNG, PDF). Otomatis
+                      tersimpan ke Google Apps Script.
+                    </p>
+                  </div>
+                  <label
+                    htmlFor="escrow-proof-file-input"
+                    className="px-3.5 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isUploadingProof ? 'Memproses...' : 'Pilih File dari HP / PC'}</span>
+                    <input
+                      id="escrow-proof-file-input"
+                      type="file"
+                      accept="image/*,.pdf,.doc,.docx"
+                      onChange={handleProofFileChange}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {proofFile && (
+                  <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {proofFile.fileDataUrl.startsWith('data:image/') && (
+                        <img
+                          src={proofFile.fileDataUrl}
+                          alt={proofFile.fileName}
+                          className="w-10 h-10 rounded object-cover border border-slate-200 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-white truncate">
+                          {proofFile.fileName}
+                        </div>
+                        <div className="text-[11px] text-emerald-600 font-semibold">
+                          {proofFile.fileSize} · Siap disimpan otomatis ke Apps Script
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setProofFile(null)}
+                      className="p-1 text-red-600 hover:bg-red-50 rounded"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="escrow-notes"
+                  className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Catatan Setoran Escrow
+                </label>
+                <input
+                  id="escrow-notes"
+                  type="text"
+                  value={depositNotes}
+                  onChange={(e) => setDepositNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Auto-Save ke Database &amp; Google Apps Script</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowDepositModal(false)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2.5 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
+                  >
+                    <Wallet className="w-4 h-4" />
+                    <span>Setorkan Dana ke Smart Contract Escrow</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Preview Bukti Setoran Escrow */}
+      {previewDeposit && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <span className="text-[10px] font-bold uppercase text-emerald-600">
+                  BUKTI SETORAN DANA ESCROW
+                </span>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {previewDeposit.proofFileName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDeposit(null)}
+                className="p-1 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {previewDeposit.proofDataUrl ? (
+              <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 flex items-center justify-center max-h-80">
+                <img
+                  src={previewDeposit.proofDataUrl}
+                  alt={previewDeposit.proofFileName}
+                  className="max-h-72 w-auto object-contain"
+                />
+              </div>
+            ) : (
+              <div className="p-6 text-center text-xs text-slate-500">
+                File bukti tercatat di database ({previewDeposit.proofFileName}).
+              </div>
+            )}
+            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+              <div>
+                <strong>Penyetor:</strong> {previewDeposit.depositorName}
+              </div>
+              <div>
+                <strong>Nominal Setoran Escrow:</strong> {formatRupiah(previewDeposit.amount)}
+              </div>
+              <div>
+                <strong>TxHash:</strong>{' '}
+                <span className="font-mono text-[11px]">{previewDeposit.txHash}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -605,12 +1256,16 @@ interface ConstructionDisputeRecord {
   projectName: string;
   stageName: string;
   title: string;
-  statusLabel: 'Selesai (Menahan Pencairan)' | 'Aktif (Menahan Pencairan)' | 'Selesai (Dana Dicairkan)';
+  statusLabel:
+    | 'Selesai (Menahan Pencairan)'
+    | 'Aktif (Menahan Pencairan)'
+    | 'Selesai (Dana Dicairkan)';
   isResolved: boolean;
   submittedBy: string;
   submittedRole: string;
   submittedAt: string;
   evidenceFileName: string;
+  evidenceDataUrl?: string;
   responses: DisputeResponseItem[];
   finalDecision?: {
     verdictTitle: string;
@@ -619,96 +1274,42 @@ interface ConstructionDisputeRecord {
   };
 }
 
-const INITIAL_DISPUTE_RECORDS: ConstructionDisputeRecord[] = [
-  {
-    id: 'dsp-1',
-    projectName: 'Renovasi Kantor Pusat',
-    stageName: 'Tahap 2: Struktur Balok (30%)',
-    title:
-      'Keberatan atas kerapian sambungan grouting perkuatan balok lantai 3 pada area koridor timur (Simulasi Riwayat Sengketa H185–H195 DEMO).',
-    statusLabel: 'Selesai (Menahan Pencairan)',
-    isResolved: true,
-    submittedBy: 'Citra Ayu Deswina Maharani',
-    submittedRole: 'PROJECT_OWNER',
-    submittedAt: '2026-09-24 10:15 WIB',
-    evidenceFileName: 'temuan_grouting_balok_lt3.jpg',
-    responses: [
-      {
-        id: 'resp-1',
-        actorName: 'Muhajirin Kasim (Muhajirin Kasim Konstruksi)',
-        actorOrgAndRole: 'CONTRACTOR',
-        timestamp: '2026-09-25 14:00 WIB',
-        message:
-          'Telah dilakukan injeksi epoksi ulang dan perataan permukaan grouting sesuai arahan Konsultan Pengawas pada H195.',
-      },
-      {
-        id: 'resp-2',
-        actorName: 'Ir. Dian Permatasari, MT (Konsultan Pengawas)',
-        actorOrgAndRole: 'PROJECT_SUPERVISOR',
-        timestamp: '2026-09-27 11:30 WIB',
-        message:
-          'Pemeriksaan ulang lapangan menunjukkan hasil perbaikan grouting telah padat dan memenuhi spesifikasi struktural.',
-      },
-    ],
-    finalDecision: {
-      verdictTitle: 'Keputusan Akhir: Terbukti (Wajib Perbaikan H190–H195)',
-      basisText:
-        'Dasar Keputusan: Perbaikan H195 telah dilaksanakan oleh kontraktor dan divalidasi oleh Pengawas Independen sehingga pencairan dilanjutkan.',
-      authorityText:
-        'Ditetapkan oleh Pihak Berwenang: Ir. Dian Permatasari, MT & Citra Ayu Deswina Maharani (2026-09-28 09:45 WIB)',
-    },
-  },
-];
-
-const PROJECT_STAGE_OPTIONS: Record<string, string[]> = {
-  'Pembangunan Gedung Aula': [
-    'Tahap 2: Struktur Bangunan (30%) (Menunggu persetujuan)',
-    'Tahap 3: Dinding Bata Ringan & Akustik (25%) (Dalam Proses)',
-    'Tahap 4: Rangka Atap Space Truss (20%) (Belum Dimulai)',
-  ],
-  'Pembangunan Rumah di Gang Mahanggi Tenggarong': [
-    'Tahap 3: Dinding dan Atap (25%) (Menunggu verifikasi)',
-    'Tahap 2: Struktur Bangunan (30%) (Selesai)',
-    'Tahap 4: Finishing (20%) (Belum Dimulai)',
-  ],
-  'Renovasi Kantor Pusat': [
-    'Tahap 2: Struktur Balok (30%) (Menunggu persetujuan)',
-    'Tahap 3: Dinding Partisi & Fasad (25%) (Dalam Proses)',
-  ],
-};
-
 interface DisputeManagementViewProps {
   db: SmartBuildDatabase;
   currentUser: User;
 }
 
 export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
+  db,
   currentUser,
 }) => {
-  const [disputes, setDisputes] = useState<ConstructionDisputeRecord[]>(INITIAL_DISPUTE_RECORDS);
-  const [selectedProject, setSelectedProject] = useState<string>('Pembangunan Gedung Aula');
+  const [disputes, setDisputes] = useState<ConstructionDisputeRecord[]>([]);
+  const [selectedProject, setSelectedProject] = useState<string>(
+    () => db.projects[0]?.name || 'Pembangunan Rumah di Gang Mahanggi Tenggarong'
+  );
   const [selectedStage, setSelectedStage] = useState<string>(
-    PROJECT_STAGE_OPTIONS['Pembangunan Gedung Aula'][0]
+    () =>
+      db.contract_milestones[0]
+        ? `Tahap ${db.contract_milestones[0].order}: ${db.contract_milestones[0].name} (${db.contract_milestones[0].weightPercentage}%)`
+        : 'Tahap 1: Pondasi (25%)'
   );
   const [reasonInput, setReasonInput] = useState<string>('');
-  const [evidenceInput, setEvidenceInput] = useState<string>(
-    'laporan_ketidaksesuaian_spesifikasi.pdf'
-  );
+  const [evidenceInput, setEvidenceInput] = useState<string>('');
+  const [evidenceDataUrl, setEvidenceDataUrl] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [responseDrafts, setResponseDrafts] = useState<Record<string, string>>({});
-  const evidenceFileRef = useRef<HTMLInputElement | null>(null);
 
-  const handleProjectSelectChange = (nextProj: string) => {
-    setSelectedProject(nextProj);
-    const opts = PROJECT_STAGE_OPTIONS[nextProj] || [];
-    setSelectedStage(opts[0] || 'Tahap 2: Struktur Bangunan (30%)');
-  };
-
-  const handleEvidenceFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleEvidenceFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setEvidenceInput(file.name);
+    try {
+      const compressed = await readAndCompressUploadedFile(file);
+      setEvidenceInput(compressed.fileName);
+      setEvidenceDataUrl(compressed.fileDataUrl);
+    } catch {
+      setEvidenceInput(file.name);
+    }
     e.target.value = '';
   };
 
@@ -721,12 +1322,11 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
 
     const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' WIB';
     const nextNum = disputes.length + 1;
-    const cleanStage = selectedStage.replace(/\s*\(Menunggu.*\)|\s*\(Dalam.*\)/i, '');
 
     const newDispute: ConstructionDisputeRecord = {
       id: `dsp-${nextNum}`,
-      projectName: selectedProject,
-      stageName: cleanStage,
+      projectName: selectedProject.trim() || 'Proyek Konstruksi',
+      stageName: selectedStage.trim() || 'Tahap Pekerjaan',
       title: reasonInput.trim(),
       statusLabel: 'Aktif (Menahan Pencairan)',
       isResolved: false,
@@ -735,10 +1335,11 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
         currentUser.role === 'client'
           ? 'PROJECT_OWNER'
           : currentUser.role === 'contractor'
-          ? 'CONTRACTOR'
-          : 'PROJECT_SUPERVISOR',
+            ? 'CONTRACTOR'
+            : 'PROJECT_SUPERVISOR',
       submittedAt: nowStr,
-      evidenceFileName: evidenceInput.trim() || 'laporan_ketidaksesuaian_spesifikasi.pdf',
+      evidenceFileName: evidenceInput.trim() || 'bukti_keberatan_lapangan.pdf',
+      evidenceDataUrl: evidenceDataUrl || undefined,
       responses: [
         {
           id: generateUniqueId('resp'),
@@ -753,9 +1354,11 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
 
     setDisputes((prev) => [newDispute, ...prev]);
     setReasonInput('');
+    setEvidenceInput('');
+    setEvidenceDataUrl('');
     setFormError(null);
     setFeedback(
-      `Keberatan baru (${newDispute.id}) untuk "${selectedProject} — ${cleanStage}" berhasil diajukan. Smart Contract otomatis menahan pencairan dana tahapan terkait.`
+      `Keberatan baru (${newDispute.id}) untuk "${newDispute.projectName} — ${newDispute.stageName}" berhasil diajukan. Smart Contract otomatis menahan pencairan dana tahapan terkait.`
     );
   };
 
@@ -778,8 +1381,8 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
                     currentUser.role === 'contractor'
                       ? 'CONTRACTOR'
                       : currentUser.role === 'verifikator'
-                      ? 'PROJECT_SUPERVISOR'
-                      : 'PROJECT_OWNER',
+                        ? 'PROJECT_SUPERVISOR'
+                        : 'PROJECT_OWNER',
                   timestamp: nowStr,
                   message: draft,
                 },
@@ -799,7 +1402,7 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
           ? {
               ...d,
               isResolved: true,
-              statusLabel: 'Selesai (Menahan Pencairan)',
+              statusLabel: proven ? 'Selesai (Menahan Pencairan)' : 'Selesai (Dana Dicairkan)',
               finalDecision: proven
                 ? {
                     verdictTitle: 'Keputusan Akhir: Terbukti (Wajib Perbaikan H190–H195)',
@@ -821,13 +1424,8 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
     setFeedback(`Keputusan akhir untuk sengketa ${disputeId} berhasil ditetapkan.`);
   };
 
-  const stageOptions =
-    PROJECT_STAGE_OPTIONS[selectedProject] ||
-    PROJECT_STAGE_OPTIONS['Pembangunan Gedung Aula'];
-
   return (
     <div className="space-y-5">
-      {/* Header Banner matching image_4f736c6f.png */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex items-start sm:items-center gap-3.5 shadow-2xs">
         <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center justify-center shrink-0">
           <Scale className="w-5 h-5" />
@@ -860,130 +1458,137 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
         </div>
       )}
 
-      {/* 2-Column Dispute List & New Objection Form */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT COLUMN (7 cols): Daftar & Riwayat Sengketa */}
         <div className="lg:col-span-7 space-y-4">
-          {disputes.map((dsp) => (
-            <div
-              key={dsp.id}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 shadow-2xs"
-            >
-              {/* Header Info & Status */}
-              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-3.5 border-b border-slate-200/80 dark:border-slate-800">
-                <div className="space-y-1.5">
-                  <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                    ID: {dsp.id} · Proyek: {dsp.projectName} · {dsp.stageName}
-                  </div>
-                  <h2 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white leading-snug">
-                    {dsp.title}
-                  </h2>
-                </div>
-                <span
-                  className={`font-bold text-xs shrink-0 ${
-                    dsp.isResolved
-                      ? 'text-[#059669] dark:text-emerald-400'
-                      : 'text-[#D97706] dark:text-amber-400'
-                  }`}
-                >
-                  {dsp.statusLabel}
-                </span>
+          {disputes.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-2">
+              <FileCheck2 className="w-8 h-8 text-emerald-500 mx-auto" />
+              <div className="text-sm font-bold text-slate-800 dark:text-white">
+                Tidak Ada Sengketa Konstruksi Aktif (Mode Input Manual)
               </div>
-
-              {/* Submitter & Evidence Line */}
-              <div className="text-xs text-slate-600 dark:text-slate-300">
-                Diajukan oleh:{' '}
-                <strong className="text-slate-900 dark:text-white">{dsp.submittedBy}</strong> (
-                {dsp.submittedRole}) pada{' '}
-                <span className="font-mono">{dsp.submittedAt}</span> · Bukti:{' '}
-                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                  {dsp.evidenceFileName}
-                </span>
-              </div>
-
-              {/* Tanggapan & Pemeriksaan */}
-              <div className="space-y-2.5">
-                <div className="text-xs font-bold text-[#0F172A] dark:text-white">
-                  Tanggapan &amp; Pemeriksaan:
-                </div>
-
-                {dsp.responses.map((resp) => (
-                  <div
-                    key={resp.id}
-                    className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/70 border border-slate-200/90 dark:border-slate-700 space-y-1"
-                  >
-                    <div className="text-xs font-bold text-[#0F172A] dark:text-white">
-                      {resp.actorName} ({resp.actorOrgAndRole}) ·{' '}
-                      <span className="font-mono font-normal text-slate-500 dark:text-slate-400">
-                        {resp.timestamp}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {resp.message}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              {/* Final Decision Box OR Active Resolution Controls */}
-              {dsp.finalDecision ? (
-                <div className="p-4 rounded-xl bg-[#ECFDF5] dark:bg-emerald-950/35 border border-[#A7F3D0] dark:border-emerald-800/80 space-y-1.5">
-                  <div className="text-xs font-bold text-[#064E3B] dark:text-emerald-200">
-                    {dsp.finalDecision.verdictTitle}
-                  </div>
-                  <p className="text-xs text-[#047857] dark:text-emerald-300 leading-relaxed">
-                    {dsp.finalDecision.basisText}
-                  </p>
-                  <div className="font-mono text-[11px] text-[#065F46] dark:text-emerald-400 pt-0.5">
-                    {dsp.finalDecision.authorityText}
-                  </div>
-                </div>
-              ) : (
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={responseDrafts[dsp.id] || ''}
-                      onChange={(e) =>
-                        setResponseDrafts((prev) => ({ ...prev, [dsp.id]: e.target.value }))
-                      }
-                      placeholder="Tambahkan tanggapan kontraktor atau hasil pemeriksaan pengawas..."
-                      className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleAddDisputeResponse(dsp.id)}
-                      className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
-                    >
-                      <MessageSquarePlus className="w-3.5 h-3.5" />
-                      <span>Kirim Tanggapan</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleResolveDispute(dsp.id, true)}
-                      className="px-3.5 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Tetapkan Terbukti &amp; Selesai Perbaikan (H190–H195)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleResolveDispute(dsp.id, false)}
-                      className="px-3.5 py-2 rounded-lg bg-[#0284C7] hover:bg-sky-700 text-white text-xs font-bold"
-                    >
-                      Tetapkan Tidak Terbukti &amp; Buka Kunci Dana (H195)
-                    </button>
-                  </div>
-                </div>
-              )}
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                Anda dapat mengajukan keberatan atau sengketa baru melalui formulir di sebelah
+                kanan apabila ditemukan ketidaksesuaian pekerjaan di lapangan.
+              </p>
             </div>
-          ))}
+          ) : (
+            disputes.map((dsp) => (
+              <div
+                key={dsp.id}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 shadow-2xs"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-3.5 border-b border-slate-200/80 dark:border-slate-800">
+                  <div className="space-y-1.5">
+                    <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                      ID: {dsp.id} · Proyek: {dsp.projectName} · {dsp.stageName}
+                    </div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white leading-snug">
+                      {dsp.title}
+                    </h2>
+                  </div>
+                  <span
+                    className={`font-bold text-xs shrink-0 ${
+                      dsp.isResolved
+                        ? 'text-[#059669] dark:text-emerald-400'
+                        : 'text-[#D97706] dark:text-amber-400'
+                    }`}
+                  >
+                    {dsp.statusLabel}
+                  </span>
+                </div>
+
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  Diajukan oleh:{' '}
+                  <strong className="text-slate-900 dark:text-white">{dsp.submittedBy}</strong> (
+                  {dsp.submittedRole}) pada <span className="font-mono">{dsp.submittedAt}</span> ·
+                  Bukti:{' '}
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    {dsp.evidenceFileName}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold text-[#0F172A] dark:text-white">
+                    Tanggapan &amp; Pemeriksaan:
+                  </div>
+
+                  {dsp.responses.map((resp) => (
+                    <div
+                      key={resp.id}
+                      className="p-3.5 rounded-xl bg-[#F8FAFC] dark:bg-slate-800/70 border border-slate-200/90 dark:border-slate-700 space-y-1"
+                    >
+                      <div className="text-xs font-bold text-[#0F172A] dark:text-white">
+                        {resp.actorName} ({resp.actorOrgAndRole}) ·{' '}
+                        <span className="font-mono font-normal text-slate-500 dark:text-slate-400">
+                          {resp.timestamp}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {resp.message}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {dsp.finalDecision ? (
+                  <div className="p-4 rounded-xl bg-[#ECFDF5] dark:bg-emerald-950/35 border border-[#A7F3D0] dark:border-emerald-800/80 space-y-1.5">
+                    <div className="text-xs font-bold text-[#064E3B] dark:text-emerald-200">
+                      {dsp.finalDecision.verdictTitle}
+                    </div>
+                    <p className="text-xs text-[#047857] dark:text-emerald-300 leading-relaxed">
+                      {dsp.finalDecision.basisText}
+                    </p>
+                    <div className="font-mono text-[11px] text-[#065F46] dark:text-emerald-400 pt-0.5">
+                      {dsp.finalDecision.authorityText}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={responseDrafts[dsp.id] || ''}
+                        onChange={(e) =>
+                          setResponseDrafts((prev) => ({ ...prev, [dsp.id]: e.target.value }))
+                        }
+                        placeholder="Tambahkan tanggapan kontraktor atau hasil pemeriksaan pengawas..."
+                        className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddDisputeResponse(dsp.id)}
+                        className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
+                      >
+                        <MessageSquarePlus className="w-3.5 h-3.5" />
+                        <span>Kirim Tanggapan</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleResolveDispute(dsp.id, true)}
+                        className="px-3.5 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Tetapkan Terbukti &amp; Selesai Perbaikan (H190–H195)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleResolveDispute(dsp.id, false)}
+                        className="px-3.5 py-2 rounded-lg bg-[#0284C7] hover:bg-sky-700 text-white text-xs font-bold"
+                      >
+                        Tetapkan Tidak Terbukti &amp; Buka Kunci Dana (H195)
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
         </div>
 
-        {/* RIGHT COLUMN (5 cols): Ajukan Keberatan / Sengketa Baru (H185) */}
+        {/* RIGHT COLUMN: Ajukan Keberatan / Sengketa Baru (H185) */}
         <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 shadow-2xs">
           <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
             <h2 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white">
@@ -1004,20 +1609,31 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
                 htmlFor="dsp-project"
                 className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                Proyek
+                Nama Proyek
               </label>
-              <select
-                id="dsp-project"
-                value={selectedProject}
-                onChange={(e) => handleProjectSelectChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
-              >
-                <option value="Pembangunan Gedung Aula">Pembangunan Gedung Aula</option>
-                <option value="Pembangunan Rumah di Gang Mahanggi Tenggarong">
-                  Pembangunan Rumah di Gang Mahanggi Tenggarong
-                </option>
-                <option value="Renovasi Kantor Pusat">Renovasi Kantor Pusat</option>
-              </select>
+              {db.projects.length > 0 ? (
+                <select
+                  id="dsp-project"
+                  value={selectedProject}
+                  onChange={(e) => setSelectedProject(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                >
+                  {db.projects.map((p) => (
+                    <option key={p.id} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="dsp-project"
+                  type="text"
+                  value={selectedProject}
+                  onChange={(e) => setSelectedProject(e.target.value)}
+                  placeholder="Ketik nama proyek..."
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                />
+              )}
             </div>
 
             <div>
@@ -1027,18 +1643,14 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
               >
                 Tahap Pembayaran yang Dikeberatkan
               </label>
-              <select
+              <input
                 id="dsp-stage"
+                type="text"
                 value={selectedStage}
                 onChange={(e) => setSelectedStage(e.target.value)}
+                placeholder="Contoh: Tahap 2: Struktur (30%)"
                 className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
-              >
-                {stageOptions.map((stg) => (
-                  <option key={stg} value={stg}>
-                    {stg}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div>
@@ -1054,48 +1666,48 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
                 value={reasonInput}
                 onChange={(e) => setReasonInput(e.target.value)}
                 placeholder="Jelaskan ketidaksesuaian spesifikasi pekerjaan terhadap kontrak awal..."
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 text-slate-900 dark:text-white"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white leading-relaxed"
               />
             </div>
 
             <div>
-              <input
-                ref={evidenceFileRef}
-                type="file"
-                accept="image/*,.pdf,.doc,.docx"
-                onChange={handleEvidenceFilePick}
-                className="hidden"
-              />
-              <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="dsp-evidence"
+                className="block font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Lampiran Bukti Pendukung (HP / Komputer)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="dsp-evidence"
+                  type="text"
+                  value={evidenceInput}
+                  onChange={(e) => setEvidenceInput(e.target.value)}
+                  placeholder="Pilih file bukti dari HP/PC..."
+                  className="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono"
+                />
                 <label
-                  htmlFor="dsp-evidence"
-                  className="font-semibold text-slate-700 dark:text-slate-300"
+                  htmlFor="dsp-evidence-file-input"
+                  className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
-                  Lampiran Bukti Keberatan
-                </label>
-                <button
-                  type="button"
-                  onClick={() => evidenceFileRef.current?.click()}
-                  className="text-[11px] font-bold text-[#1264F4] dark:text-blue-400 hover:underline flex items-center gap-1"
-                >
-                  <Upload className="w-3 h-3" />
+                  <Upload className="w-3.5 h-3.5" />
                   <span>Pilih File</span>
-                </button>
+                  <input
+                    id="dsp-evidence-file-input"
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+                    onChange={handleEvidenceFilePick}
+                    className="sr-only"
+                  />
+                </label>
               </div>
-              <input
-                id="dsp-evidence"
-                type="text"
-                value={evidenceInput}
-                onChange={(e) => setEvidenceInput(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white"
-              />
             </div>
 
             <button
               type="submit"
-              className="w-full py-3 px-4 rounded-lg bg-[#B91C1C] hover:bg-red-800 text-white font-bold text-xs transition-colors shadow-xs"
+              className="w-full py-3 px-4 rounded-xl bg-[#D97706] hover:bg-amber-700 text-white font-bold text-xs sm:text-sm transition-colors shadow-xs cursor-pointer"
             >
-              Ajukan Keberatan &amp; Kunci Pencairan Dana
+              Ajukan Keberatan &amp; Tahan Pencairan
             </button>
           </form>
         </div>

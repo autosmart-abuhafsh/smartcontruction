@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  calculateEscrowSummary,
   calculateMilestoneNominal,
   calculateWeightedProjectProgress,
   canAccessMenu,
@@ -16,7 +17,7 @@ import {
   validateMilestonesTotalPercentage,
   verifyOwnerSettingsPassword,
 } from './calculations';
-import { ContractMilestone, PaymentSchedule, Project } from '../types/smartbuild';
+import { ContractMilestone, PaymentSchedule, Project, SmartContractConfig } from '../types/smartbuild';
 import {
   CODE_GS_SOURCE,
   SETUP_GS_SOURCE,
@@ -25,6 +26,16 @@ import {
   resolveInitialAppsScriptConfig,
 } from '../services/appsScriptService';
 import { INITIAL_DATABASE } from '../data/seedData';
+
+test('INITIAL_DATABASE starts with demo data turned off for manual input mode', () => {
+  assert.equal(INITIAL_DATABASE.projects.length, 0);
+  assert.equal(INITIAL_DATABASE.contracts.length, 0);
+  assert.equal(INITIAL_DATABASE.contract_milestones.length, 0);
+  assert.equal(INITIAL_DATABASE.progress_reports.length, 0);
+  assert.equal(INITIAL_DATABASE.transactions.length, 0);
+  assert.equal(INITIAL_DATABASE.users.length, 4);
+  assert.equal(INITIAL_DATABASE.organizations.length, 4);
+});
 
 test('verifyOwnerSettingsPassword validates website owner password 2026', () => {
   assert.equal(verifyOwnerSettingsPassword('2026'), true);
@@ -48,7 +59,7 @@ test('generateUniqueId and generateNextTransactionId never produce duplicate Rea
   assert.equal(nextTrx, 'TRX-DEMO-2026-004');
 });
 
-test('deduplicateById and sanitizeSmartBuildDatabase remove empty rows and duplicate keys', () => {
+test('deduplicateById and sanitizeSmartBuildDatabase remove empty rows, duplicate keys, and legacy demo rows', () => {
   const dirtyList = [
     { id: 'usr-1', name: 'A' },
     { id: 'usr-1', name: 'A-updated' },
@@ -64,14 +75,102 @@ test('deduplicateById and sanitizeSmartBuildDatabase remove empty rows and dupli
 
   const dirtyDb = {
     ...INITIAL_DATABASE,
+    projects: [
+      { id: 'prj-001', name: 'Legacy Demo Project', isDemo: true } as Project,
+      { id: 'prj-manual-1', name: 'Proyek Manual Baru', isDemo: false } as Project,
+    ],
     transactions: [
-      ...INITIAL_DATABASE.transactions,
-      { ...INITIAL_DATABASE.transactions[0] }, // duplicate TRX-DEMO-2026-001
+      {
+        id: 'TRX-MANUAL-2026-001',
+        date: '2026-11-29',
+        projectId: 'prj-manual-1',
+        projectName: 'Proyek Manual Baru',
+        milestoneName: 'Setoran Dana Escrow',
+        sender: 'Citra Ayu Deswina Maharani',
+        receiver: 'Smart Contract Escrow Vault',
+        nominal: 100000000,
+        paymentMethod: 'Setoran Escrow Smart Contract' as const,
+        status: 'Berhasil' as const,
+        txHash: '0x123',
+        isDemo: false,
+      },
+      {
+        id: 'TRX-MANUAL-2026-001',
+        date: '2026-11-29',
+        projectId: 'prj-manual-1',
+        projectName: 'Proyek Manual Baru',
+        milestoneName: 'Setoran Dana Escrow',
+        sender: 'Citra Ayu Deswina Maharani',
+        receiver: 'Smart Contract Escrow Vault',
+        nominal: 100000000,
+        paymentMethod: 'Setoran Escrow Smart Contract' as const,
+        status: 'Berhasil' as const,
+        txHash: '0x123',
+        isDemo: false,
+      },
     ],
   };
   const sanitized = sanitizeSmartBuildDatabase(dirtyDb, INITIAL_DATABASE);
-  const trxIds = sanitized.transactions.map((t) => t.id);
-  assert.equal(new Set(trxIds).size, trxIds.length);
+  assert.equal(sanitized.projects.length, 1);
+  assert.equal(sanitized.projects[0].id, 'prj-manual-1');
+  assert.equal(sanitized.transactions.length, 1);
+});
+
+test('calculateEscrowSummary computes deposited, released, and locked escrow balances accurately', () => {
+  const sc: SmartContractConfig = {
+    id: 'sc-manual-1',
+    projectId: 'prj-manual-1',
+    projectName: 'Pembangunan Rumah Manual',
+    contractId: 'ctr-manual-1',
+    contractAddress: '0xESCROW_VAULT',
+    networkName: 'SmartBuild Local Simulation Ledger (DEMO)',
+    deploymentStatus: 'Active (Simulasi Fungsional MVP)',
+    autoReleaseOnVerification: true,
+    requireClientCoSign: false,
+    escrowTotalDeposited: 100000000,
+    escrowDeposits: [
+      {
+        id: 'esc-1',
+        projectId: 'prj-manual-1',
+        projectName: 'Pembangunan Rumah Manual',
+        contractId: 'ctr-manual-1',
+        depositorName: 'Citra Ayu Deswina Maharani',
+        depositorRole: 'Pengguna Jasa / Penyedia Dana',
+        amount: 100000000,
+        paymentMethod: 'Transfer Escrow Smart Contract (Bank Mandiri)',
+        sourceBank: 'Bank Mandiri',
+        sourceAccountNumber: '1480098877665',
+        escrowVaultAddress: '0xESCROW_VAULT',
+        depositDate: '2026-11-29',
+        notes: 'Setoran H0 100%',
+        txHash: '0xESCROW123',
+        status: 'Terkunci di Escrow',
+      },
+    ],
+    lastTxHash: '0xESCROW123',
+    executionLogs: [],
+  };
+  const schedules: PaymentSchedule[] = [
+    {
+      id: 'ps-1',
+      contractId: 'ctr-manual-1',
+      projectId: 'prj-manual-1',
+      projectName: 'Pembangunan Rumah Manual',
+      milestoneId: 'ms-1',
+      termNumber: 1,
+      milestoneName: 'Tahap 1: Pondasi',
+      percentage: 25,
+      nominal: 25000000,
+      status: 'Berhasil',
+      approvedByClient: true,
+      isDemo: false,
+    },
+  ];
+  const summary = calculateEscrowSummary(sc, schedules);
+  assert.equal(summary.totalDeposited, 100000000);
+  assert.equal(summary.totalReleased, 25000000);
+  assert.equal(summary.lockedBalance, 75000000);
+  assert.equal(summary.depositsCount, 1);
 });
 
 test('isValidAppsScriptUrl and resolveInitialAppsScriptConfig validate Google Apps Script Web App URLs', () => {
@@ -113,7 +212,6 @@ test('validateMilestonesTotalPercentage enforces 100% total weight', () => {
 });
 
 test('calculateWeightedProjectProgress calculates 60% for Gedung Aula PRD specification', () => {
-  // Pondasi 25% (100% done = 25), Struktur 30% (100% done = 30), Dinding & Atap 25% (20% done = 5), Finishing 20% (0% done = 0) -> Total = 60%
   const milestones: ContractMilestone[] = [
     {
       id: 'm1',
@@ -175,14 +273,16 @@ test('calculateWeightedProjectProgress calculates 60% for Gedung Aula PRD specif
   assert.equal(calculateWeightedProjectProgress(milestones), 60);
 });
 
-test('RBAC menu and action permissions restrict roles properly', () => {
+test('RBAC menu and action permissions allow Citra and Contractor to deposit escrow and upload evidence', () => {
   assert.equal(canAccessMenu('super_admin', 'users'), true);
   assert.equal(canAccessMenu('client', 'users'), false);
   assert.equal(canAccessMenu('verifikator', 'payments'), false);
   assert.equal(canAccessMenu('verifikator', 'verification'), true);
 
   assert.equal(canPerformAction('contractor', 'submit_progress'), true);
-  assert.equal(canPerformAction('client', 'submit_progress'), false);
+  assert.equal(canPerformAction('client', 'submit_progress'), true);
+  assert.equal(canPerformAction('client', 'deposit_escrow'), true);
+  assert.equal(canPerformAction('contractor', 'deposit_escrow'), true);
   assert.equal(canPerformAction('verifikator', 'verify_progress'), true);
   assert.equal(canPerformAction('contractor', 'verify_progress'), false);
 });
@@ -227,18 +327,15 @@ test('computeDashboardStats aggregates financial and progress KPIs correctly', (
   assert.equal(stats.pendingVerificationsCount, 1);
 });
 
-test('CODE_GS_SOURCE and SETUP_GS_SOURCE are valid JS, use LockService, and heal stale error configs', () => {
-  // Verify both Apps Script files parse cleanly without syntax errors
+test('CODE_GS_SOURCE and SETUP_GS_SOURCE are valid JS, use LockService, and preserve uploaded evidence within 32KB', () => {
   assert.doesNotThrow(() => new Function(CODE_GS_SOURCE));
   assert.doesNotThrow(() => new Function(SETUP_GS_SOURCE));
 
-  // Verify Anti-Lock v2.0 protections exist in both scripts
   assert.equal(CODE_GS_SOURCE.includes('LockService.getScriptLock()'), true);
   assert.equal(CODE_GS_SOURCE.includes('CacheService.getScriptCache()'), true);
   assert.equal(SETUP_GS_SOURCE.includes('LockService.getScriptLock()'), true);
   assert.equal(SETUP_GS_SOURCE.includes('SpreadsheetApp.flush()'), true);
 
-  // Verify stale Failed to fetch error config is automatically healed
   const healed = resolveInitialAppsScriptConfig(
     JSON.stringify({
       webAppUrl:
@@ -251,12 +348,23 @@ test('CODE_GS_SOURCE and SETUP_GS_SOURCE are valid JS, use LockService, and heal
   assert.equal(healed.connectionStatus, 'connected');
   assert.equal(healed.lastMessage.includes('Failed to fetch'), false);
 
-  // Verify payload compaction strips oversized data URLs
-  const compacted = prepareDatabaseForCloudSync(INITIAL_DATABASE);
-  for (const rep of compacted.progress_reports) {
-    for (const att of rep.attachments) {
-      assert.equal((att.fileDataUrl || '').length <= 1500, true);
-    }
-  }
+  const dbWithAttachment = {
+    ...INITIAL_DATABASE,
+    progress_attachments: [
+      {
+        id: 'att-real-1',
+        reportId: 'rep-real-1',
+        fileName: 'Bukti_Foto_HP.jpg',
+        fileType: 'Foto Dokumentasi' as const,
+        fileSize: '45 KB',
+        uploadedAt: '2026-11-29',
+        fileDataUrl: 'data:image/jpeg;base64,ABC123DEF456',
+      },
+    ],
+  };
+  const compacted = prepareDatabaseForCloudSync(dbWithAttachment);
+  assert.equal(
+    compacted.progress_attachments[0].fileDataUrl,
+    'data:image/jpeg;base64,ABC123DEF456'
+  );
 });
-

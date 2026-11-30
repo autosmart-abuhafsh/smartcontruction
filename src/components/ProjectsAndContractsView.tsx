@@ -15,6 +15,8 @@ import {
   Calendar,
   AlertTriangle,
   SlidersHorizontal,
+  Upload,
+  Camera,
 } from 'lucide-react';
 import {
   Contract,
@@ -30,6 +32,7 @@ import {
   formatDateID,
   formatRupiah,
   generateUniqueId,
+  readAndCompressUploadedFile,
   validateMilestonesTotalPercentage,
 } from '../utils/calculations';
 
@@ -82,7 +85,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [targetEndDate, setTargetEndDate] = useState('2027-05-30');
   const [status, setStatus] = useState<ProjectStatus>('Draft');
   const [docTitle, setDocTitle] = useState('DED & Gambar Kerja Utama.pdf');
+  const [docDataUrl, setDocDataUrl] = useState<string | undefined>(undefined);
+  const [docSize, setDocSize] = useState('2.5 MB');
   const [photoCaption, setPhotoCaption] = useState('Foto Kondisi Awal Lokasi Proyek');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [formError, setFormError] = useState('');
 
   const canCreateOrEdit = canPerformAction(currentUser.role, 'create_project');
@@ -99,11 +106,37 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     setContractValue(100000000);
     setStartDate('2026-12-01');
     setTargetEndDate('2027-05-30');
-    setStatus('Draft');
+    setStatus('Aktif');
     setDocTitle('DED & Gambar Kerja Utama.pdf');
+    setDocDataUrl(undefined);
+    setDocSize('2.5 MB');
     setPhotoCaption('Dokumentasi Titik Nol Lokasi');
+    setPhotoDataUrl(undefined);
     setFormError('');
     setShowFormModal(true);
+  };
+
+  const handleProjectFilePick = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: 'doc' | 'photo'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingFile(true);
+    try {
+      const processed = await readAndCompressUploadedFile(file);
+      if (kind === 'doc') {
+        setDocTitle(processed.fileName);
+        setDocDataUrl(processed.fileDataUrl);
+        setDocSize(processed.fileSize);
+      } else {
+        setPhotoCaption(processed.fileName);
+        setPhotoDataUrl(processed.fileDataUrl);
+      }
+    } finally {
+      setIsUploadingFile(false);
+      e.target.value = '';
+    }
   };
 
   const openEditModal = (project: Project) => {
@@ -125,21 +158,23 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
   const handleSaveProject = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !location.trim() || !description.trim()) {
-      setFormError('Nama proyek, lokasi, dan deskripsi pekerjaan wajib diisi.');
+    if (!name.trim() || !location.trim()) {
+      setFormError('Nama proyek dan lokasi wajib diisi.');
       return;
     }
     if (contractValue <= 0) {
       setFormError('Nilai kontrak proyek harus lebih besar dari Rp0.');
       return;
     }
+    const effectiveDesc =
+      description.trim() || `Pembangunan konstruksi ${name.trim()} di lokasi ${location.trim()}.`;
 
     if (editingProject) {
       onUpdateProject({
         ...editingProject,
         name: name.trim(),
         category,
-        description: description.trim(),
+        description: effectiveDesc,
         location: location.trim(),
         clientName: clientName.trim(),
         contractorName: contractorName.trim(),
@@ -149,12 +184,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         targetEndDate,
         status,
       });
-      setFeedbackMessage(`Proyek "${name.trim()}" berhasil diperbarui.`);
+      setFeedbackMessage(
+        `Proyek "${name.trim()}" berhasil diperbarui & disimpan ke database Apps Script.`
+      );
     } else {
       onAddProject({
         name: name.trim(),
         category,
-        description: description.trim(),
+        description: effectiveDesc,
         location: location.trim(),
         clientId: 'usr-client',
         clientName: clientName.trim(),
@@ -174,7 +211,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 title: docTitle.trim(),
                 type: 'Dokumen Perencanaan',
                 uploadedAt: startDate,
-                size: '2.5 MB',
+                size: docSize,
+                fileDataUrl: docDataUrl,
               },
             ]
           : [],
@@ -185,12 +223,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 caption: photoCaption.trim(),
                 stage: 'Persiapan Proyek',
                 uploadedAt: startDate,
+                fileDataUrl: photoDataUrl,
               },
             ]
           : [],
-        isDemo: true,
+        isDemo: false,
       });
-      setFeedbackMessage(`Proyek baru "${name.trim()}" berhasil ditambahkan.`);
+      setFeedbackMessage(
+        `Proyek baru "${name.trim()}" beserta Kontrak Digital, 4 Tahapan, & Brankas Escrow berhasil dibuat dan tersimpan otomatis di database Apps Script.`
+      );
     }
     setShowFormModal(false);
   };
@@ -720,13 +761,29 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
               {!editingProject && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <div>
-                    <label
-                      htmlFor="prj-doc"
-                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
-                    >
-                      Dokumen Awal Proyek
-                    </label>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="prj-doc"
+                        className="block font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Dokumen Awal Proyek (DED / RAB)
+                      </label>
+                      <label
+                        htmlFor="prj-doc-file-input"
+                        className="text-[11px] font-bold text-[#1264F4] hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>Upload dari HP/PC</span>
+                        <input
+                          id="prj-doc-file-input"
+                          type="file"
+                          accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx"
+                          onChange={(e) => void handleProjectFilePick(e, 'doc')}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
                     <input
                       id="prj-doc"
                       type="text"
@@ -734,14 +791,35 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       onChange={(e) => setDocTitle(e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg"
                     />
+                    {docDataUrl && (
+                      <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        ✓ File dokumen berhasil dimuat ({docSize}) &amp; siap disimpan ke Apps Script
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label
-                      htmlFor="prj-photo"
-                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
-                    >
-                      Keterangan Foto Dokumentasi Awal
-                    </label>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="prj-photo"
+                        className="block font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Foto Dokumentasi Awal
+                      </label>
+                      <label
+                        htmlFor="prj-photo-file-input"
+                        className="text-[11px] font-bold text-[#1264F4] hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <Camera className="w-3 h-3" />
+                        <span>Upload Foto HP/PC</span>
+                        <input
+                          id="prj-photo-file-input"
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleProjectFilePick(e, 'photo')}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
                     <input
                       id="prj-photo"
                       type="text"
@@ -749,6 +827,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       onChange={(e) => setPhotoCaption(e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg"
                     />
+                    {photoDataUrl && (
+                      <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        ✓ Foto berhasil dimuat &amp; siap disimpan ke Apps Script
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -763,7 +846,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-[#1264F4] text-white font-semibold hover:bg-blue-700"
+                  disabled={isUploadingFile}
+                  className="px-4 py-2 rounded-lg bg-[#1264F4] text-white font-semibold hover:bg-blue-700 cursor-pointer disabled:opacity-50"
                 >
                   {editingProject ? 'Simpan Perubahan' : 'Simpan Proyek Baru'}
                 </button>
