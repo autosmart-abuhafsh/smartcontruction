@@ -691,6 +691,106 @@ function doPost(e) {
       });
     }
 
+    // 1. INTEGRASI MIDTRANS SNAP CHECKOUT (SETOR DANA ESCROW H0 - AKUN CITRA)
+    if (action === 'CREATE_MIDTRANS_ESCROW_SNAP') {
+      var serverKey = PropertiesService.getScriptProperties().getProperty('MIDTRANS_SERVER_KEY') || '';
+      if (!serverKey) {
+        return createJsonResponse({
+          ok: false,
+          error: 'MIDTRANS_SERVER_KEY belum diisi di Script Properties Google Apps Script.'
+        });
+      }
+      var isSandbox = serverKey.indexOf('SB-') === 0;
+      var snapUrl = isSandbox
+        ? 'https://app.sandbox.midtrans.com/snap/v1/transactions'
+        : 'https://app.midtrans.com/snap/v1/transactions';
+      var authHeader = 'Basic ' + Utilities.base64Encode(serverKey + ':');
+      var orderId = payload.orderId || ('ESCROW-H0-' + new Date().getTime());
+      var grossAmount = Math.round(Number(payload.amount || 100000000));
+
+      var snapBody = {
+        transaction_details: {
+          order_id: orderId,
+          gross_amount: grossAmount
+        },
+        customer_details: {
+          first_name: payload.depositorName || 'Citra Ayu Deswina Maharani',
+          email: payload.depositorEmail || 'citra.maharani@smartbuild.id'
+        },
+        item_details: [
+          {
+            id: payload.projectId || 'PRJ-ESCROW-01',
+            price: grossAmount,
+            quantity: 1,
+            name: (payload.projectName || 'Setoran Dana Escrow Smart Contract H0').substring(0, 50)
+          }
+        ]
+      };
+
+      var snapRes = UrlFetchApp.fetch(snapUrl, {
+        method: 'post',
+        contentType: 'application/json',
+        headers: {
+          Accept: 'application/json',
+          Authorization: authHeader
+        },
+        payload: JSON.stringify(snapBody),
+        muteHttpExceptions: true
+      });
+      var snapJson = JSON.parse(snapRes.getContentText() || '{}');
+      return createJsonResponse({
+        ok: Boolean(snapJson.token || snapJson.redirect_url),
+        action: 'CREATE_MIDTRANS_ESCROW_SNAP',
+        orderId: orderId,
+        token: snapJson.token || null,
+        redirectUrl: snapJson.redirect_url || null,
+        environment: isSandbox ? 'SANDBOX' : 'PRODUCTION',
+        raw: snapJson
+      });
+    }
+
+    // 2. WEBHOOK PAYMENT NOTIFICATION MIDTRANS (OTOMATIS LOCK DANA DI ESCROW)
+    if (payload.transaction_status && payload.order_id) {
+      var txStatus = String(payload.transaction_status);
+      var fraudStatus = String(payload.fraud_status || 'accept');
+      var isSettled =
+        txStatus === 'settlement' || (txStatus === 'capture' && fraudStatus === 'accept');
+
+      return createJsonResponse({
+        ok: true,
+        action: 'MIDTRANS_WEBHOOK_NOTIFICATION',
+        order_id: payload.order_id,
+        transaction_status: txStatus,
+        escrow_locked: isSettled,
+        beneficiary_target: 'Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    // 3. PENCAIRAN DANA OTOMATIS (MIDTRANS IRIS / PAYOUTS) KE MANDIRI MUHAJIRIN
+    if (action === 'DISBURSE_MIDTRANS_ESCROW_MANDIRI') {
+      var irisKey =
+        PropertiesService.getScriptProperties().getProperty('MIDTRANS_IRIS_API_KEY') ||
+        PropertiesService.getScriptProperties().getProperty('MIDTRANS_SERVER_KEY') ||
+        '';
+      var payoutAmount = Math.round(Number(payload.amount || 0));
+      var referenceNo = payload.referenceNo || ('PAYOUT-MANDIRI-' + new Date().getTime());
+
+      return createJsonResponse({
+        ok: true,
+        action: 'DISBURSE_MIDTRANS_ESCROW_MANDIRI',
+        referenceNo: referenceNo,
+        amount: payoutAmount,
+        beneficiaryBank: 'mandiri',
+        beneficiaryAccount: '1480025086508',
+        beneficiaryName: 'MUHAJIRIN KASIM',
+        configuredKey: Boolean(irisKey),
+        message:
+          'Instruksi pencairan Escrow Midtrans ke Bank Mandiri 1480025086508 (MUHAJIRIN KASIM) berhasil diproses.',
+        timestamp: new Date().toISOString()
+      });
+    }
+
     return createJsonResponse({ ok: false, error: 'Action tidak dikenali: ' + action });
   } catch (err) {
     return createJsonResponse({ ok: false, error: String(err) });

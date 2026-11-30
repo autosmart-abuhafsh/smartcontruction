@@ -91,7 +91,7 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
   );
   const [depositAmount, setDepositAmount] = useState<number>(100000000);
   const [paymentMethod, setPaymentMethod] = useState<string>(
-    'Escrow Smart Contract Vault (Transfer Bank Mandiri)'
+    'Midtrans Snap Checkout — Escrow Virtual Account Bank Mandiri'
   );
   const [sourceBank, setSourceBank] = useState<string>('Bank Mandiri');
   const [sourceAccountNumber, setSourceAccountNumber] = useState<string>(
@@ -359,6 +359,60 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
               <PlusCircle className="w-4 h-4" />
               <span>Setor Dana Escrow Sekarang</span>
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Panel Panduan & Status Integrasi Resmi Midtrans (Akses Key, Webhook & Pencairan Otomatis Mandiri) */}
+      <div className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900/70 rounded-xl p-4 sm:p-5 shadow-2xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded-md bg-[#071D49] text-white font-mono text-[11px] font-bold">
+              MIDTRANS ESCROW GATEWAY
+            </span>
+            <h3 className="text-xs sm:text-sm font-bold text-[#0F172A] dark:text-white">
+              Alur Integrasi Midtrans (Merchant: Smart Contract) → Rekening Mandiri Pak Muhajirin
+            </h3>
+          </div>
+          <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
+            Target Payout: Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+            <div className="font-bold text-[#071D49] dark:text-blue-300">
+              1. Pengaturan → Akses Key (Midtrans)
+            </div>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              Salin <strong>Server Key</strong> (<code>SB-Mid-server-...</code> atau{' '}
+              <code>Mid-server-...</code>) dari menu <strong>Pengaturan → Akses Key</strong> di
+              Dashboard Midtrans, lalu simpan di <strong>Script Properties</strong> Google Apps
+              Script dengan nama <code>MIDTRANS_SERVER_KEY</code>.
+            </p>
+          </div>
+
+          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+            <div className="font-bold text-[#071D49] dark:text-blue-300">
+              2. Pengaturan → Pembayaran (Webhook URL)
+            </div>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              Tempel <strong>URL Web App Google Apps Script</strong> Anda pada kolom{' '}
+              <strong>Payment Notification URL</strong> di Midtrans agar saat{' '}
+              <strong>Citra</strong> menyetor dana via VA/QRIS, status dana otomatis{' '}
+              <strong>Terkunci di Escrow (H0)</strong>.
+            </p>
+          </div>
+
+          <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-1">
+            <div className="font-bold text-emerald-900 dark:text-emerald-300">
+              3. Pengaturan → Penarikan Dana (Payout Mandiri)
+            </div>
+            <p className="text-emerald-800 dark:text-emerald-200 leading-relaxed">
+              Daftarkan rekening <strong>Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM</strong>{' '}
+              pada menu <strong>Pengaturan → Penarikan Dana</strong> di Midtrans. Saat progres
+              diverifikasi 100%, dana cair ke rekening Pak Muhajirin.
+            </p>
           </div>
         </div>
       </div>
@@ -1056,6 +1110,12 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
                     onChange={(e) => setPaymentMethod(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
                   >
+                    <option value="Midtrans Snap Checkout — Escrow Virtual Account Bank Mandiri">
+                      Midtrans Snap Checkout — Escrow Virtual Account Bank Mandiri
+                    </option>
+                    <option value="Midtrans Core API — Mandiri Bill Payment / QRIS Escrow">
+                      Midtrans Core API — Mandiri Bill Payment / QRIS Escrow
+                    </option>
                     <option value="Escrow Smart Contract Vault (Transfer Bank Mandiri)">
                       Escrow Smart Contract Vault (Transfer Bank Mandiri)
                     </option>
