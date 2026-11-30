@@ -93,6 +93,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const pendingStroke = (pendingPct / 100) * circumference;
 
   const stage3Milestone = primaryMilestones.find((m) => m.order === 3);
+  const primaryContractorUser =
+    db.users.find((u) => u.id === primaryProject?.contractorId) ||
+    db.users.find((u) => u.role === 'contractor') ||
+    null;
+  const contractorBankSummary =
+    primaryContractorUser?.bankName && primaryContractorUser?.bankAccountNumber
+      ? `${primaryContractorUser.bankName} · ${primaryContractorUser.bankAccountNumber}`
+      : 'Belum dikonfigurasi di Profil Kontraktor';
+  const contractorHolderName =
+    primaryContractorUser?.bankAccountHolder ||
+    primaryProject?.contractorName ||
+    'Profil Kontraktor';
 
   const statCards = [
     {
@@ -117,9 +129,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       accent: 'text-[#1264F4] dark:text-blue-400',
     },
     {
-      label: 'Total Dana Setoran Escrow',
+      label: 'Total Pembayaran Tercatat',
       value: formatRupiah(totalEscrowDeposited),
-      sub: 'Metode Escrow Smart Contract (Citra)',
+      sub: 'Kelola pembayaran real via Midtrans Snap di menu Escrow',
       icon: Wallet,
       accent: 'text-[#059669] dark:text-emerald-400',
     },
@@ -131,9 +143,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       accent: 'text-[#10B981] dark:text-emerald-400',
     },
     {
-      label: 'Dana Menunggu Verifikasi',
+      label: 'Termin Siap Diajukan Cair',
       value: formatRupiah(stats.totalPendingPaymentAmount),
-      sub: 'Siap cair otomatis setelah disetujui',
+      sub: 'Membutuhkan Release Request & Payout terkonfirmasi',
       icon: Clock,
       accent: 'text-[#F59E0B] dark:text-amber-400',
     },
@@ -200,7 +212,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="px-3.5 py-2 text-xs font-bold bg-[#059669] hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Wallet className="w-3.5 h-3.5 shrink-0" />
-            <span>+ Setor Dana Escrow (Citra)</span>
+            <span>Bayar Dana Proyek (Midtrans Snap)</span>
           </button>
           <button
             type="button"
@@ -213,7 +225,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Ringkasan Brief Proyek Utama & Rekening Pencairan Otomatis */}
+      {/* Ringkasan Brief Proyek Utama & Profil Rekening Kontraktor Terverifikasi */}
       <div className="bg-gradient-to-r from-[#071D49] to-[#0F2D6B] text-white rounded-xl p-4 sm:p-5 border border-blue-500/30 shadow-md">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
           <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
@@ -228,13 +240,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
             <div className="text-blue-200 text-[11px] font-medium">
-              2. Akun Penyetor Dana Escrow
+              2. Pemilik Proyek (Pembayar)
             </div>
             <div className="font-bold text-sm text-white mt-0.5">
               {primaryProject?.clientName || 'Citra Ayu Deswina Maharani'}
             </div>
             <div className="text-[11px] text-emerald-300 font-semibold mt-1">
-              Total Setoran Escrow: {formatRupiah(totalEscrowDeposited)}
+              Pembayaran Gateway: Midtrans Snap API
             </div>
           </div>
 
@@ -243,7 +255,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               3. Penyedia Jasa (Kontraktor)
             </div>
             <div className="font-bold text-sm text-white mt-0.5">
-              {primaryProject?.contractorName || 'Muhajirin Kasim'}
+              {primaryProject?.contractorName || primaryContractorUser?.name || 'Kontraktor Utama'}
             </div>
             <div className="text-[11px] text-blue-200 mt-1">Kontraktor Pelaksana</div>
           </div>
@@ -251,11 +263,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="p-3.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40">
             <div className="flex items-center gap-1.5 text-emerald-300 text-[11px] font-bold">
               <Landmark className="w-3.5 h-3.5" />
-              <span>Rekening Otomatis Dibayarkan</span>
+              <span>Rekening Profil Kontraktor (Payout)</span>
             </div>
-            <div className="font-bold text-sm text-white mt-0.5">MUHAJIRIN KASIM</div>
+            <div className="font-bold text-sm text-white mt-0.5">{contractorHolderName}</div>
             <div className="font-mono text-xs text-emerald-200 font-semibold mt-1">
-              Bank Mandiri · 1480025086508
+              {contractorBankSummary}
             </div>
           </div>
         </div>
@@ -304,7 +316,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Proyek:{' '}
                     <span className="font-semibold text-slate-700 dark:text-slate-200">
-                      {primaryProject?.name || 'Pembangunan Rumah di Gang Mahanggi Tenggarong'}
+                      {primaryProject?.name || 'Belum ada proyek aktif (Mode Input Manual)'}
                     </span>
                   </p>
                 </div>
@@ -314,7 +326,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => onNavigate('progress')}
                 className="text-xs font-semibold text-[#1264F4] dark:text-blue-400 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 self-start sm:self-center"
               >
-                <span>Buka Simulasi Tahap 3</span>
+                <span>Buka Progress Proyek</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -347,8 +359,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Belum Ada Data Proyek &amp; Tahapan Konstruksi (Mode Input Manual)
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Klik tombol <strong>+ Input Proyek &amp; Kontrak Manual</strong> atau{' '}
-                  <strong>+ Setor Dana Escrow (Citra)</strong> untuk memulai proyek baru secara manual.
+                  Klik tombol <strong>+ Input Proyek &amp; Kontrak Manual</strong> lalu lanjutkan{' '}
+                  <strong>Bayar Dana Proyek (Midtrans Snap)</strong> untuk memulai proyek baru secara manual.
                 </p>
               </div>
             ) : (
@@ -444,19 +456,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             %
                           </strong>{' '}
                           ke total progres proyek). Agar grafik Tahap 3 naik menjadi{' '}
-                          <strong>100%</strong> dan dana{' '}
-                          <strong>{formatRupiah(stage3Milestone.nominalValue)}</strong> cair otomatis
-                          ke <strong>Bank Mandiri 1480025086508 (MUHAJIRIN KASIM)</strong>, silakan
-                          buka menu <strong>Progress Proyek</strong> untuk upload bukti atau jalankan
-                          simulasi 1-klik.
+                          <strong>100%</strong> dan memenuhi syarat pengajuan pencairan termin sebesar{' '}
+                          <strong>{formatRupiah(stage3Milestone.nominalValue)}</strong> ke rekening
+                          profil kontraktor (<strong>{contractorBankSummary}</strong>), silakan buka
+                          menu <strong>Progress Proyek</strong> untuk upload bukti dan selesaikan
+                          verifikasi, lalu ajukan pencairan di menu{' '}
+                          <strong>Escrow Smart Contract</strong>.
                         </>
                       ) : (
                         <>
-                          <strong>Tahap 3 (Dinding &amp; Atap) telah selesai 100%!</strong> Dana
-                          termin sebesar <strong>{formatRupiah(stage3Milestone.nominalValue)}</strong>{' '}
-                          telah dicairkan otomatis ke rekening{' '}
-                          <strong>Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM</strong>, dan total
-                          progres proyek naik menjadi{' '}
+                          <strong>Tahap 3 (Dinding &amp; Atap) telah selesai 100%!</strong> Termin
+                          sebesar <strong>{formatRupiah(stage3Milestone.nominalValue)}</strong>{' '}
+                          memenuhi syarat verifikasi progres dan siap diproses melalui{' '}
+                          <strong>Permintaan Pencairan Milestone (Release Request)</strong> ke
+                          rekening kontraktor (<strong>{contractorBankSummary}</strong>). Total
+                          progres proyek saat ini{' '}
                           <strong>{primaryProject?.overallProgress}%</strong>.
                         </>
                       )}
@@ -634,9 +648,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           }`}
                         >
                           {isPaid
-                            ? 'Sudah Ditransfer ke Mandiri 1480025086508'
+                            ? `Tercatat Cair (${contractorBankSummary})`
                             : isWaiting
-                            ? 'Menunggu Verifikasi Selesai 100%'
+                            ? 'Menunggu Verifikasi / Release Request'
                             : 'Belum Jatuh Tempo'}
                         </span>
                       </div>

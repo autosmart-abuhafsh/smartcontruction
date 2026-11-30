@@ -137,7 +137,7 @@ export const INITIAL_DATABASE: SmartBuildDatabase = {
     platformName: 'SmartBuild Enterprise',
     simulationModeBanner: false,
     bimAdapterEndpoint: 'https://api-adapter.smartbuild.local/v1/ifc-parser',
-    blockchainRpcAdapter: 'local://smartbuild-solidity-escrow-engine (Auto-Payout Bank Mandiri 1480025086508)',
+    blockchainRpcAdapter: 'server://api/midtrans + escrow-custody-adapter (Server-Authoritative)',
     escrowAutoTrigger: true,
     strictRbacEnforcement: true,
     maxUploadSizeMb: 50,

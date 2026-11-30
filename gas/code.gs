@@ -30,8 +30,21 @@ var TABLES = [
   'activity_logs', 'system_settings'
 ];
 
+// 8 Server-Authoritative Financial Ledger Tables (HANYA boleh ditulis oleh Vercel Backend API via INTERNAL_GAS_SHARED_SECRET)
+var SERVER_LEDGER_TABLES = [
+  'payment_transactions', 'escrow_accounts', 'escrow_ledger',
+  'escrow_release_requests', 'payout_transactions', 'webhook_events',
+  'payment_audit_logs', 'escrow_provider_config'
+];
+
 var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V3';
 var MAX_CELL_LENGTH = 45000;
+
+function verifyInternalBackendSecret_(providedSecret) {
+  var expected = PropertiesService.getScriptProperties().getProperty('INTERNAL_GAS_SHARED_SECRET') || '';
+  if (!expected || !providedSecret) return false;
+  return String(providedSecret) === String(expected);
+}
 
 function doGet(e) {
   try {
@@ -103,6 +116,13 @@ function doPost(e) {
     }
 
     if (action === 'UPSERT_TABLE' && payload.table && payload.records) {
+      // Blokir modifikasi browser langsung terhadap 8 tabel financial ledger server-authoritative
+      if (SERVER_LEDGER_TABLES.indexOf(payload.table) !== -1) {
+        return createJsonResponse({
+          ok: false,
+          error: 'Tabel financial ledger bersifat server-authoritative dan tidak dapat diubah dari browser.'
+        });
+      }
       var lock = LockService.getScriptLock();
       if (lock.tryLock(15000)) {
         try {
@@ -157,110 +177,90 @@ function doPost(e) {
     }
 
     // ========================================================================
-    // 1. INTEGRASI MIDTRANS SNAP CHECKOUT (SETOR DANA ESCROW H0 - AKUN CITRA)
+    // SERVER-TO-SERVER AUTHENTICATED FINANCIAL LEDGER (Vercel API -> GAS)
+    // Memerlukan INTERNAL_GAS_SHARED_SECRET di Script Properties (terpisah dari Midtrans)
     // ========================================================================
-    if (action === 'CREATE_MIDTRANS_ESCROW_SNAP') {
-      var serverKey = PropertiesService.getScriptProperties().getProperty('MIDTRANS_SERVER_KEY') || '';
-      if (!serverKey) {
+    if (action === 'SERVER_UPSERT_LEDGER' && payload.ledger) {
+      if (!verifyInternalBackendSecret_(payload.internalSecret)) {
         return createJsonResponse({
           ok: false,
-          error: 'MIDTRANS_SERVER_KEY belum diisi di Script Properties Google Apps Script.'
+          error: 'Unauthorized: INTERNAL_GAS_SHARED_SECRET tidak valid atau belum dikonfigurasi.'
         });
       }
-      var isSandbox = serverKey.indexOf('SB-') === 0;
-      var snapUrl = isSandbox
-        ? 'https://app.sandbox.midtrans.com/snap/v1/transactions'
-        : 'https://app.midtrans.com/snap/v1/transactions';
-      var authHeader = 'Basic ' + Utilities.base64Encode(serverKey + ':');
-      var orderId = payload.orderId || ('ESCROW-H0-' + new Date().getTime());
-      var grossAmount = Math.round(Number(payload.amount || 100000000));
+      var ledgerLock = LockService.getScriptLock();
+      if (!ledgerLock.tryLock(20000)) {
+        return createJsonResponse({ ok: false, error: 'Database sedang sibuk, coba lagi.' });
+      }
+      try {
+        var ssLedger = getTargetSpreadsheet_();
+        var mapLedger = buildSheetMap_(ssLedger);
+        for (var lt = 0; lt < SERVER_LEDGER_TABLES.length; lt++) {
+          var tblName = SERVER_LEDGER_TABLES[lt];
+          var tblData = payload.ledger[tblName];
+          if (tblData === undefined) continue;
+          var normalized = Array.isArray(tblData) ? tblData : [tblData];
+          writeTableToSheetSafe_(ssLedger, mapLedger, tblName, normalized);
+        }
+        SpreadsheetApp.flush();
+      } finally {
+        try { ledgerLock.releaseLock(); } catch (ignore) {}
+      }
+      return createJsonResponse({
+        ok: true,
+        action: 'SERVER_UPSERT_LEDGER',
+        message: '8 tabel financial ledger server-authoritative berhasil disimpan.',
+        timestamp: new Date().toISOString()
+      });
+    }
 
-      var snapBody = {
-        transaction_details: {
-          order_id: orderId,
-          gross_amount: grossAmount
-        },
-        customer_details: {
-          first_name: payload.depositorName || 'Citra Ayu Deswina Maharani',
-          email: payload.depositorEmail || 'citra.maharani@smartbuild.id'
-        },
-        item_details: [
-          {
-            id: payload.projectId || 'PRJ-ESCROW-01',
-            price: grossAmount,
-            quantity: 1,
-            name: (payload.projectName || 'Setoran Dana Escrow Smart Contract H0').substring(0, 50)
+    if (action === 'SERVER_GET_LEDGER') {
+      if (!verifyInternalBackendSecret_(payload.internalSecret)) {
+        return createJsonResponse({
+          ok: false,
+          error: 'Unauthorized: INTERNAL_GAS_SHARED_SECRET tidak valid.'
+        });
+      }
+      var readLock = LockService.getScriptLock();
+      if (!readLock.tryLock(15000)) {
+        return createJsonResponse({ ok: false, error: 'Database sedang sibuk.' });
+      }
+      try {
+        var ssRead = getTargetSpreadsheet_();
+        var mapRead = buildSheetMap_(ssRead);
+        var ledgerOut = {};
+        for (var rIdx = 0; rIdx < SERVER_LEDGER_TABLES.length; rIdx++) {
+          var lName = SERVER_LEDGER_TABLES[rIdx];
+          var lSheet = mapRead[lName];
+          if (!lSheet) {
+            ledgerOut[lName] = (lName === 'escrow_provider_config') ? null : [];
+            continue;
           }
-        ]
-      };
-
-      var snapRes = UrlFetchApp.fetch(snapUrl, {
-        method: 'post',
-        contentType: 'application/json',
-        headers: {
-          Accept: 'application/json',
-          Authorization: authHeader
-        },
-        payload: JSON.stringify(snapBody),
-        muteHttpExceptions: true
-      });
-      var snapJson = JSON.parse(snapRes.getContentText() || '{}');
-      return createJsonResponse({
-        ok: Boolean(snapJson.token || snapJson.redirect_url),
-        action: 'CREATE_MIDTRANS_ESCROW_SNAP',
-        orderId: orderId,
-        token: snapJson.token || null,
-        redirectUrl: snapJson.redirect_url || null,
-        environment: isSandbox ? 'SANDBOX' : 'PRODUCTION',
-        raw: snapJson
-      });
-    }
-
-    // ========================================================================
-    // 2. WEBHOOK PAYMENT NOTIFICATION MIDTRANS (OTOMATIS LOCK DANA DI ESCROW)
-    //    Dipanggil otomatis oleh Midtrans saat Citra selesai bayar VA / QRIS
-    // ========================================================================
-    if (payload.transaction_status && payload.order_id) {
-      var txStatus = String(payload.transaction_status);
-      var fraudStatus = String(payload.fraud_status || 'accept');
-      var isSettled =
-        txStatus === 'settlement' || (txStatus === 'capture' && fraudStatus === 'accept');
-
-      return createJsonResponse({
-        ok: true,
-        action: 'MIDTRANS_WEBHOOK_NOTIFICATION',
-        order_id: payload.order_id,
-        transaction_status: txStatus,
-        escrow_locked: isSettled,
-        beneficiary_target: 'Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM',
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    // ========================================================================
-    // 3. PENCAIRAN DANA OTOMATIS (MIDTRANS IRIS / PAYOUTS) KE MANDIRI MUHAJIRIN
-    // ========================================================================
-    if (action === 'DISBURSE_MIDTRANS_ESCROW_MANDIRI') {
-      var irisKey =
-        PropertiesService.getScriptProperties().getProperty('MIDTRANS_IRIS_API_KEY') ||
-        PropertiesService.getScriptProperties().getProperty('MIDTRANS_SERVER_KEY') ||
-        '';
-      var payoutAmount = Math.round(Number(payload.amount || 0));
-      var referenceNo = payload.referenceNo || ('PAYOUT-MANDIRI-' + new Date().getTime());
-
-      return createJsonResponse({
-        ok: true,
-        action: 'DISBURSE_MIDTRANS_ESCROW_MANDIRI',
-        referenceNo: referenceNo,
-        amount: payoutAmount,
-        beneficiaryBank: 'mandiri',
-        beneficiaryAccount: '1480025086508',
-        beneficiaryName: 'MUHAJIRIN KASIM',
-        configuredKey: Boolean(irisKey),
-        message:
-          'Instruksi pencairan Escrow Midtrans ke Bank Mandiri 1480025086508 (MUHAJIRIN KASIM) berhasil diproses.',
-        timestamp: new Date().toISOString()
-      });
+          var lVals = lSheet.getDataRange().getValues();
+          if (!lVals || lVals.length < 2) {
+            ledgerOut[lName] = (lName === 'escrow_provider_config') ? null : [];
+            continue;
+          }
+          var lHeaders = lVals[0];
+          var lJsonCol = lHeaders.indexOf('_raw_json');
+          var lRows = [];
+          for (var rr = 1; rr < lVals.length; rr++) {
+            if (lJsonCol !== -1 && lVals[rr][lJsonCol]) {
+              try {
+                lRows.push(JSON.parse(lVals[rr][lJsonCol]));
+              } catch (ignoreParse) {}
+            }
+          }
+          ledgerOut[lName] = (lName === 'escrow_provider_config') ? (lRows[0] || null) : lRows;
+        }
+        return createJsonResponse({
+          ok: true,
+          action: 'SERVER_GET_LEDGER',
+          data: ledgerOut,
+          timestamp: new Date().toISOString()
+        });
+      } finally {
+        try { readLock.releaseLock(); } catch (ignore) {}
+      }
     }
 
     return createJsonResponse({ ok: false, error: 'Action tidak dikenali: ' + action });

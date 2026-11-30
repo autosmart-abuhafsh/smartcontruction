@@ -86,6 +86,15 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
     (s) => selectedProjectId === 'ALL' || s.projectId === selectedProjectId
   );
 
+  const selectedProjectObj =
+    selectedProjectId !== 'ALL'
+      ? db.projects.find((p) => p.id === selectedProjectId) || db.projects[0]
+      : db.projects[0];
+  const contractorProfile =
+    db.users.find((u) => u.id === selectedProjectObj?.contractorId) ||
+    db.users.find((u) => u.role === 'contractor') ||
+    null;
+
   const totalEscrowSummary = db.smart_contracts.reduce(
     (acc, sc) => {
       const sum = calculateEscrowSummary(
@@ -109,8 +118,9 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
             Manajemen Pembayaran Termin &amp; Smart Contract Escrow
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Setoran dana ke Smart Contract dengan metode Escrow oleh akun Citra dan otomatisasi
-            pencairan termin berdasarkan verifikasi pekerjaan.
+            Pembayaran proyek diproses melalui Midtrans Snap API (server-side), penahanan dana
+            mengikuti konfirmasi Mitra Escrow, dan pencairan termin diproses melalui Release Request
+            dan Payout Provider yang dikonfigurasi.
           </p>
         </div>
 
@@ -122,7 +132,7 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
               className="px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>Setor Dana Escrow (Citra)</span>
+              <span>Buka Midtrans &amp; Escrow Real</span>
             </button>
           )}
           <div className="grid grid-cols-1 sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 w-full sm:w-auto">
@@ -136,7 +146,7 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
               }`}
             >
               <Wallet className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Jadwal &amp; Eksekusi Pembayaran</span>
+              <span className="truncate">Jadwal Termin Kontrak</span>
             </button>
             <button
               type="button"
@@ -148,33 +158,28 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
               }`}
             >
               <Cpu className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Konfigurasi Smart Contract</span>
+              <span className="truncate">Konfigurasi Aturan Kontrak</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Ringkasan Saldo Setoran Dana Escrow Smart Contract (Citra) */}
+      {/* Ringkasan Gateway Pembayaran Midtrans & Mitra Escrow */}
       <div className="bg-gradient-to-r from-[#071D49] to-[#0E2963] text-white rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
           <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-            Brankas Dana Smart Contract (Metode Escrow — Akun Citra)
+            Integrasi Pembayaran Midtrans Snap &amp; Escrow Custody Adapter
           </div>
           <div className="text-sm sm:text-base font-bold">
-            Total Dana Disetorkan ke Smart Contract:{' '}
+            Total Pembayaran Tercatat Lokal:{' '}
             <span className="font-mono text-emerald-300">
               {formatRupiah(totalEscrowSummary.totalDeposited)}
             </span>
           </div>
           <div className="text-xs text-blue-100">
-            Saldo Mengunci (Escrow Locked):{' '}
-            <strong className="font-mono text-white">
-              {formatRupiah(totalEscrowSummary.lockedBalance)}
-            </strong>{' '}
-            · Total Sudah Cair ke Penyedia Jasa:{' '}
-            <strong className="font-mono text-emerald-300">
-              {formatRupiah(totalEscrowSummary.releasedAmount)}
-            </strong>
+            Status Pembayaran Midtrans, Status Penahanan Dana (Custody), dan Status Pencairan
+            (Payout) diverifikasi secara terpisah oleh backend pada menu{' '}
+            <strong>Escrow Smart Contract</strong>.
           </div>
         </div>
         {onOpenEscrowMenu && (
@@ -184,34 +189,39 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
             className="px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-2 shrink-0 cursor-pointer"
           >
             <Wallet className="w-4 h-4" />
-            <span>+ Setor Dana ke Smart Contract (Metode Escrow)</span>
+            <span>Bayar via Midtrans / Ajukan Release</span>
           </button>
         )}
       </div>
 
-      {/* Rekening Otomatis Dibayarkan Setelah Pekerjaan Selesai */}
-      <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+      {/* Profil Rekening Penerima Pencairan (Diambil Dinamis dari Profil Kontraktor Terverifikasi) */}
+      <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#10B981] text-white flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#071D49] text-white flex items-center justify-center shrink-0">
             <Landmark className="w-5 h-5" />
           </div>
           <div>
-            <div className="font-bold text-emerald-900 dark:text-emerald-200 text-sm">
-              Rekening Otomatis Dibayarkan Setelah Pekerjaan Selesai (Smart Contract Auto-Payout)
+            <div className="font-bold text-slate-900 dark:text-white text-sm">
+              Rekening Tujuan Pencairan Kontraktor (Dari Profil Pengguna Terverifikasi)
             </div>
-            <div className="text-emerald-800 dark:text-emerald-300 mt-0.5">
-              Setiap tahapan pekerjaan konstruksi yang telah selesai &amp; disetujui verifikasinya
-              akan otomatis dicairkan dari saldo Escrow Smart Contract ke rekening Penyedia Jasa:
+            <div className="text-slate-600 dark:text-slate-300 mt-0.5">
+              Pencairan dana termin hanya diproses melalui endpoint <code>/api/escrow/release-request</code>{' '}
+              dan <code>/api/escrow/payout</code> setelah seluruh syarat milestone terpenuhi,
+              tidak ada sengketa aktif, serta Mitra Escrow &amp; Payout Provider aktif.
             </div>
           </div>
         </div>
-        <div className="px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 shrink-0">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-            Penerima Pencairan Otomatis
+        <div className="px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shrink-0">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Profil Rekening Kontraktor
           </div>
-          <div className="font-bold text-slate-900 dark:text-white text-sm">MUHAJIRIN KASIM</div>
+          <div className="font-bold text-slate-900 dark:text-white text-sm">
+            {contractorProfile?.bankAccountHolder || contractorProfile?.name || 'Belum Diisi'}
+          </div>
           <div className="font-mono font-bold text-[#1264F4] dark:text-blue-400">
-            Bank Mandiri · 1480025086508
+            {contractorProfile?.bankName && contractorProfile?.bankAccountNumber
+              ? `${contractorProfile.bankName} · ${contractorProfile.bankAccountNumber}`
+              : 'Lengkapi rekening pada menu Pengguna'}
           </div>
         </div>
       </div>
@@ -400,10 +410,10 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
                             <button
                               type="button"
                               onClick={() => setConfirmExecutePayment(sch)}
-                              className="px-3 py-1.5 rounded-md bg-[#10B981] hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                              className="px-3 py-1.5 rounded-md bg-[#071D49] hover:bg-slate-800 text-white font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Proses Pembayaran (DEMO)</span>
+                              <span>Ajukan Release di Escrow</span>
                             </button>
                           )}
                         </div>
@@ -593,7 +603,7 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
         </div>
       )}
 
-      {/* Modal Konfirmasi Proses Pembayaran Simulasi */}
+      {/* Modal Pengarahan ke Release Request & Payout Real di Modul Escrow */}
       {confirmExecutePayment && (
         <div
           role="dialog"
@@ -602,21 +612,23 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
         >
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-6 shadow-xl space-y-4 text-xs">
             <h2 className="text-base font-bold text-[#071D49] dark:text-white">
-              Konfirmasi Pencairan Termin Simulasi (DEMO)
+              Lanjutkan ke Permintaan Pencairan (Release Request)
             </h2>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              Anda akan menjalankan simulasi pencairan Smart Contract untuk{' '}
+              Aplikasi tidak lagi membuat transfer simulasi palsu. Untuk mencairkan{' '}
               <strong>{confirmExecutePayment.milestoneName}</strong> pada proyek{' '}
               <strong>{confirmExecutePayment.projectName}</strong> sebesar{' '}
               <strong className="font-mono text-[#1264F4] dark:text-blue-400">
                 {formatRupiah(confirmExecutePayment.nominal)}
               </strong>
-              .
+              , proses pencairan harus melewati verifikasi server di modul{' '}
+              <strong>Escrow Smart Contract</strong> (<code>/api/escrow/release-request</code> dan{' '}
+              <code>/api/escrow/payout</code>).
             </p>
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
-              Tindakan ini akan mencatat bukti transaksi simulasi (DEMO), membuat hash transaksi
-              simulasi baru, dan memperbarui saldo pembayaran pada Dashboard serta Riwayat
-              Transaksi.
+            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200">
+              Syarat backend: pembayaran proyek telah berstatus <strong>PAID</strong>, penahanan
+              dana terkonfirmasi (<strong>HELD_CONFIRMED</strong>) oleh Mitra Escrow, progres
+              milestone 100% terverifikasi, tanpa sengketa aktif, dan Payout Provider aktif.
             </div>
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
@@ -630,16 +642,14 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
                 type="button"
                 onClick={() => {
                   onExecuteSimulatedPayment(confirmExecutePayment.id);
-                  setFeedback(
-                    `Pembayaran simulasi ${confirmExecutePayment.milestoneName} (${formatRupiah(
-                      confirmExecutePayment.nominal
-                    )}) berhasil diproses dan tercatat di Riwayat Transaksi (DEMO).`
-                  );
                   setConfirmExecutePayment(null);
+                  if (onOpenEscrowMenu) {
+                    onOpenEscrowMenu();
+                  }
                 }}
-                className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-700 text-white font-semibold"
+                className="px-4 py-2 rounded-lg bg-[#071D49] hover:bg-slate-800 text-white font-semibold"
               >
-                Konfirmasi &amp; Cairkan (DEMO)
+                Buka Modul Escrow &amp; Release Request
               </button>
             </div>
           </div>

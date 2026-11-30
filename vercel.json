@@ -6,7 +6,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|favicon\\.svg|smartbuild-logo\\.svg).*)",
+      "source": "/((?!api/|assets/|favicon\\.svg|smartbuild-logo\\.svg).*)",
       "destination": "/index.html"
     }
   ],

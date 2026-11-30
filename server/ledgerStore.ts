@@ -1,0 +1,1454 @@
+import crypto from 'node:crypto';
+import type {
+  EscrowAccountRecord,
+  EscrowCustodyStatus,
+  EscrowLedgerEntry,
+  EscrowProviderConfigRecord,
+  EscrowReleaseRequestRecord,
+  PaymentAuditLogRecord,
+  PaymentTransactionRecord,
+  PayoutTransactionRecord,
+  ServerFinancialLedgerState,
+  UserRole,
+  WebhookEventRecord,
+} from '../src/types/smartbuild';
+import { getEscrowCustodyAdapter, type EscrowCustodyProviderAdapter } from './escrowAdapter';
+import {
+  createMidtransSnapTransaction,
+  fetchMidtransTransactionStatus,
+  getMidtransPublicConfig,
+  getMidtransRuntimeConfig,
+} from './midtransClient';
+import { executeContractorPayout, getPayoutRuntimeConfig } from './payoutAdapter';
+import {
+  AuthenticatedSessionUser,
+  mapMidtransStatusToPaymentStatus,
+  parseMidtransGrossAmount,
+  sanitizeText,
+  validateBeneficiaryProfile,
+  verifyMidtransWebhookSignature,
+} from './security';
+
+export interface AuthoritativeContractSnapshot {
+  contractId: string;
+  contractNumber: string;
+  projectId: string;
+  projectName: string;
+  totalValue: number;
+  clientId: string;
+  clientName: string;
+  clientEmail: string;
+  clientAccountNumber?: string;
+  contractorId: string;
+  contractorName: string;
+  contractorBankName?: string;
+  contractorAccountNumber?: string;
+  contractorAccountHolder?: string;
+  milestones?: Array<{
+    id: string;
+    name: string;
+    weightPercentage: number;
+    realizedProgress: number;
+  }>;
+}
+
+export class FinancialLedgerEngine {
+  private paymentTransactions: PaymentTransactionRecord[] = [];
+  private escrowAccounts: EscrowAccountRecord[] = [];
+  private escrowLedger: EscrowLedgerEntry[] = [];
+  private releaseRequests: EscrowReleaseRequestRecord[] = [];
+  private payoutTransactions: PayoutTransactionRecord[] = [];
+  private webhookEvents: WebhookEventRecord[] = [];
+  private auditLogs: PaymentAuditLogRecord[] = [];
+  private contractSnapshots = new Map<string, AuthoritativeContractSnapshot>();
+  private processedWebhookKeys = new Set<string>();
+  private activeLocks = new Set<string>();
+  private hydratedFromGas = false;
+  private readonly escrowAdapterOverride?: EscrowCustodyProviderAdapter;
+
+  constructor(escrowAdapterOverride?: EscrowCustodyProviderAdapter) {
+    this.escrowAdapterOverride = escrowAdapterOverride;
+  }
+
+  private resolveEscrowAdapter(): EscrowCustodyProviderAdapter {
+    return this.escrowAdapterOverride || getEscrowCustodyAdapter();
+  }
+
+  private genId(prefix: string): string {
+    return `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  }
+
+  private async withLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+    if (this.activeLocks.has(lockKey)) {
+      throw new Error(`CONCURRENT_OPERATION_LOCKED:${lockKey}`);
+    }
+    this.activeLocks.add(lockKey);
+    try {
+      return await fn();
+    } finally {
+      this.activeLocks.delete(lockKey);
+    }
+  }
+
+  public getProviderConfig(): EscrowProviderConfigRecord {
+    const midtransPublic = getMidtransPublicConfig();
+    const escrowInfo = this.resolveEscrowAdapter().getInfo();
+    const payoutCfg = getPayoutRuntimeConfig();
+
+    return {
+      id: 'escrow-cfg-001',
+      midtransConfigured: midtransPublic.configured,
+      midtransEnvironment: midtransPublic.environment,
+      midtransMerchantIdMasked: midtransPublic.merchantIdMasked,
+      escrowProviderName: escrowInfo.providerName,
+      escrowProviderStatus: escrowInfo.providerStatus,
+      escrowProviderEnabled: escrowInfo.enabled,
+      payoutProviderName: payoutCfg.provider,
+      payoutProviderEnabled: payoutCfg.enabled,
+      payoutSandboxMode: payoutCfg.sandboxMode,
+      webhookNotificationUrl: midtransPublic.webhookNotificationUrl,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public getLedgerState(): ServerFinancialLedgerState {
+    return {
+      payment_transactions: [...this.paymentTransactions],
+      escrow_accounts: [...this.escrowAccounts],
+      escrow_ledger: [...this.escrowLedger],
+      escrow_release_requests: [...this.releaseRequests],
+      payout_transactions: [...this.payoutTransactions],
+      webhook_events: [...this.webhookEvents],
+      payment_audit_logs: [...this.auditLogs],
+      escrow_provider_config: this.getProviderConfig(),
+    };
+  }
+
+  private appendAudit(entry: Omit<PaymentAuditLogRecord, 'id' | 'timestamp'>): void {
+    this.auditLogs.unshift({
+      id: this.genId('paud'),
+      timestamp: new Date().toISOString(),
+      ...entry,
+    });
+    if (this.auditLogs.length > 500) {
+      this.auditLogs.length = 500;
+    }
+  }
+
+  private appendLedgerEntry(entry: Omit<EscrowLedgerEntry, 'id' | 'createdAt'>): void {
+    this.escrowLedger.unshift({
+      id: this.genId('eled'),
+      createdAt: new Date().toISOString(),
+      ...entry,
+    });
+  }
+
+  private recalculateEscrowAccount(projectId: string, projectName: string, contractId: string, totalContractValue?: number): EscrowAccountRecord {
+    const escrowInfo = this.resolveEscrowAdapter().getInfo();
+    const projectTxs = this.paymentTransactions.filter((t) => t.projectId === projectId);
+    const projectReleases = this.releaseRequests.filter((r) => r.projectId === projectId);
+    const projectPayouts = this.payoutTransactions.filter((p) => p.projectId === projectId);
+
+    const totalPaidViaGateway = projectTxs
+      .filter((t) => t.paymentStatus === 'PAID')
+      .reduce((sum, t) => sum + t.amount, 0);
+
+    // STRICT RULE: Only funds explicitly marked HELD_CONFIRMED count as confirmedHeldBalance
+    const confirmedHeldTotal = projectTxs
+      .filter((t) => t.custodyStatus === 'HELD_CONFIRMED' || t.custodyStatus === 'RELEASE_REQUESTED')
+      .reduce((sum, t) => sum + t.amount, 0);
+
+    const totalReleasedConfirmed = projectPayouts
+      .filter((p) => p.status === 'COMPLETED')
+      .reduce((sum, p) => sum + p.amount, 0);
+
+    const confirmedHeldBalance = Math.max(0, confirmedHeldTotal - totalReleasedConfirmed);
+
+    const pendingApprovalAmount = projectReleases
+      .filter(
+        (r) =>
+          r.status === 'PENDING_APPROVAL' ||
+          r.status === 'READY_FOR_CUSTODY_RELEASE' ||
+          r.status === 'BLOCKED_ESCROW_NOT_CONFIGURED' ||
+          r.status === 'RELEASE_REQUESTED'
+      )
+      .reduce((sum, r) => sum + r.amount, 0);
+
+    let custodyStatus: EscrowCustodyStatus = 'NOT_CONFIGURED';
+    if (projectReleases.some((r) => r.status === 'BLOCKED_DISPUTE')) {
+      custodyStatus = 'DISPUTED';
+    } else if (totalReleasedConfirmed > 0 && confirmedHeldBalance === 0) {
+      custodyStatus = 'RELEASE_CONFIRMED';
+    } else if (projectTxs.some((t) => t.custodyStatus === 'RELEASE_REQUESTED')) {
+      custodyStatus = 'RELEASE_REQUESTED';
+    } else if (confirmedHeldBalance > 0) {
+      custodyStatus = 'HELD_CONFIRMED';
+    } else if (projectTxs.some((t) => t.custodyStatus === 'AWAITING_PROVIDER_CONFIRMATION')) {
+      custodyStatus = 'AWAITING_PROVIDER_CONFIRMATION';
+    } else if (projectTxs.some((t) => t.custodyStatus === 'REFUNDED')) {
+      custodyStatus = 'REFUNDED';
+    }
+
+    const latestCustodyRef = projectTxs.find((t) => t.custodyReference)?.custodyReference;
+    const existing = this.escrowAccounts.find((a) => a.projectId === projectId);
+    const updated: EscrowAccountRecord = {
+      id: existing?.id || this.genId('eacc'),
+      projectId,
+      projectName,
+      contractId,
+      providerName: escrowInfo.providerName,
+      providerStatus: escrowInfo.providerStatus,
+      custodyStatus,
+      custodyHolderName: escrowInfo.custodyHolderLabel,
+      custodyReference: latestCustodyRef,
+      totalContractValue: totalContractValue ?? existing?.totalContractValue ?? 0,
+      totalPaidViaGateway,
+      confirmedHeldBalance,
+      totalReleasedConfirmed,
+      pendingApprovalAmount,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const idx = this.escrowAccounts.findIndex((a) => a.projectId === projectId);
+    if (idx >= 0) {
+      this.escrowAccounts[idx] = updated;
+    } else {
+      this.escrowAccounts.unshift(updated);
+    }
+    return updated;
+  }
+
+  /**
+   * Optional server-to-server persistence to Google Apps Script using dedicated INTERNAL_GAS_SHARED_SECRET.
+   */
+  public async persistToAppsScriptIfConfigured(): Promise<void> {
+    const gasUrl = (process.env.APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || '').trim();
+    const internalSecret = (process.env.INTERNAL_GAS_SHARED_SECRET || '').trim();
+    if (!gasUrl || !gasUrl.startsWith('https://script.google.com/macros/s/') || !internalSecret) {
+      return;
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'SERVER_UPSERT_LEDGER',
+            internalSecret,
+            ledger: this.getLedgerState(),
+            timestamp: new Date().toISOString(),
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Non-fatal: authoritative server state remains intact
+    }
+  }
+
+  public async hydrateFromAppsScriptOnce(): Promise<void> {
+    if (this.hydratedFromGas) return;
+    this.hydratedFromGas = true;
+
+    const gasUrl = (process.env.APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || '').trim();
+    const internalSecret = (process.env.INTERNAL_GAS_SHARED_SECRET || '').trim();
+    if (!gasUrl || !gasUrl.startsWith('https://script.google.com/macros/s/') || !internalSecret) {
+      return;
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const res = await fetch(gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'SERVER_GET_LEDGER',
+            internalSecret,
+          }),
+          signal: controller.signal,
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          data?: Partial<ServerFinancialLedgerState>;
+        } | null;
+        if (json?.ok && json.data) {
+          if (Array.isArray(json.data.payment_transactions)) {
+            this.paymentTransactions = json.data.payment_transactions;
+          }
+          if (Array.isArray(json.data.escrow_accounts)) {
+            this.escrowAccounts = json.data.escrow_accounts;
+          }
+          if (Array.isArray(json.data.escrow_ledger)) {
+            this.escrowLedger = json.data.escrow_ledger;
+          }
+          if (Array.isArray(json.data.escrow_release_requests)) {
+            this.releaseRequests = json.data.escrow_release_requests;
+          }
+          if (Array.isArray(json.data.payout_transactions)) {
+            this.payoutTransactions = json.data.payout_transactions;
+          }
+          if (Array.isArray(json.data.webhook_events)) {
+            this.webhookEvents = json.data.webhook_events;
+            for (const ev of this.webhookEvents) {
+              if (ev.processingResult === 'PROCESSED') {
+                this.processedWebhookKeys.add(ev.idempotencyKey);
+              }
+            }
+          }
+          if (Array.isArray(json.data.payment_audit_logs)) {
+            this.auditLogs = json.data.payment_audit_logs;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Ignore GAS cold-start timeout
+    }
+  }
+
+  public registerContractSnapshot(snapshot: AuthoritativeContractSnapshot): void {
+    if (!snapshot.contractId || snapshot.totalValue <= 0) return;
+    this.contractSnapshots.set(snapshot.contractId, snapshot);
+  }
+
+  /**
+   * Computes server-authoritative payable amount from contract/milestone definition.
+   * Rejects client-supplied tampered amounts that deviate from the contract/milestone nominal.
+   */
+  public resolveAuthoritativePaymentAmount(params: {
+    contractId: string;
+    contractTotalValue: number;
+    milestoneId?: string;
+    milestonePercentage?: number;
+    requestedAmount?: number;
+  }): { ok: boolean; amount: number; error?: string } {
+    const stored = this.contractSnapshots.get(params.contractId);
+    const authoritativeContractValue = Math.round(
+      stored ? stored.totalValue : Number(params.contractTotalValue)
+    );
+
+    if (!Number.isFinite(authoritativeContractValue) || authoritativeContractValue < 10_000) {
+      return {
+        ok: false,
+        amount: 0,
+        error: 'Nilai kontrak tidak valid (minimal Rp10.000).',
+      };
+    }
+
+    let expectedAmount = authoritativeContractValue;
+
+    if (params.milestoneId) {
+      const storedMs = stored?.milestones?.find((m) => m.id === params.milestoneId);
+      const pct = storedMs ? storedMs.weightPercentage : Number(params.milestonePercentage || 0);
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+        return {
+          ok: false,
+          amount: 0,
+          error: 'Persentase milestone tidak valid (harus 1% - 100%).',
+        };
+      }
+      expectedAmount = Math.round((authoritativeContractValue * pct) / 100);
+    }
+
+    if (
+      params.requestedAmount !== undefined &&
+      Math.round(Number(params.requestedAmount)) !== expectedAmount
+    ) {
+      return {
+        ok: false,
+        amount: 0,
+        error: `Nominal pembayaran yang dikirim (${Math.round(
+          Number(params.requestedAmount)
+        )}) tidak cocok dengan perhitungan kontrak server (${expectedAmount}).`,
+      };
+    }
+
+    return { ok: true, amount: expectedAmount };
+  }
+
+  /**
+   * Creates a real Midtrans Snap transaction from the backend.
+   */
+  public async createMidtransOrder(
+    actor: AuthenticatedSessionUser,
+    input: {
+      projectId: string;
+      projectName: string;
+      contractId: string;
+      contractNumber?: string;
+      contractTotalValue: number;
+      milestoneId?: string;
+      milestonePercentage?: number;
+      requestedAmount?: number;
+      payerPhone?: string;
+      beneficiaryUserId?: string;
+      beneficiaryName?: string;
+      enabledPayments?: string[];
+      idempotencyKey?: string;
+    },
+    fetchImpl: typeof fetch = fetch
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    code?: string;
+    error?: string;
+    transaction?: PaymentTransactionRecord;
+    snapToken?: string;
+    redirectUrl?: string;
+  }> {
+    if (actor.role !== 'client' && actor.role !== 'super_admin') {
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: 'FORBIDDEN_ROLE',
+        error: 'Hanya Pemilik Proyek (Owner) atau Administrator yang berhak membuat pembayaran dana proyek.',
+      };
+    }
+
+    const projectId = sanitizeText(input.projectId, 64);
+    const projectName = sanitizeText(input.projectName, 160);
+    const contractId = sanitizeText(input.contractId, 64);
+    const contractNumber = sanitizeText(input.contractNumber || contractId, 64);
+
+    if (!projectId || !contractId || !projectName) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'INVALID_CONTRACT_REFERENCE',
+        error: 'Data proyek dan kontrak wajib lengkap sebelum membuat transaksi Midtrans.',
+      };
+    }
+
+    const amountCheck = this.resolveAuthoritativePaymentAmount({
+      contractId,
+      contractTotalValue: input.contractTotalValue,
+      milestoneId: input.milestoneId,
+      milestonePercentage: input.milestonePercentage,
+      requestedAmount: input.requestedAmount,
+    });
+
+    if (!amountCheck.ok) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'AMOUNT_MISMATCH',
+        error: amountCheck.error,
+      };
+    }
+
+    const idempotencyKey =
+      sanitizeText(input.idempotencyKey, 80) ||
+      `idem-${contractId}-${input.milestoneId || 'full'}-${amountCheck.amount}-${Date.now()}`;
+
+    const existingIdempotent = this.paymentTransactions.find(
+      (tx) => tx.idempotencyKey === idempotencyKey && tx.paymentStatus === 'PENDING'
+    );
+    if (existingIdempotent && existingIdempotent.snapToken) {
+      return {
+        ok: true,
+        httpStatus: 200,
+        transaction: existingIdempotent,
+        snapToken: existingIdempotent.snapToken,
+        redirectUrl: existingIdempotent.snapRedirectUrl,
+      };
+    }
+
+    // Prevent duplicate payment if this exact contract/milestone is already PAID
+    const alreadyPaid = this.paymentTransactions.find(
+      (tx) =>
+        tx.contractId === contractId &&
+        (tx.milestoneId || '') === (input.milestoneId || '') &&
+        tx.paymentStatus === 'PAID'
+    );
+    if (alreadyPaid) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'DUPLICATE_PAYMENT_BLOCKED',
+        error: `Tagihan untuk kontrak/tahapan ini sudah berstatus PAID (Order ID: ${alreadyPaid.orderId}). Pembayaran ganda diblokir.`,
+      };
+    }
+
+    return this.withLock(`order:${contractId}:${input.milestoneId || 'full'}`, async () => {
+      const orderId = `SB-PAY-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+      const snapRes = await createMidtransSnapTransaction(
+        {
+          orderId,
+          grossAmount: amountCheck.amount,
+          projectId,
+          projectName,
+          contractNumber,
+          payerName: actor.name,
+          payerEmail: actor.email,
+          payerPhone: input.payerPhone,
+          enabledPayments: input.enabledPayments,
+        },
+        fetchImpl
+      );
+
+      if (!snapRes.ok || !snapRes.token) {
+        this.appendAudit({
+          actorId: actor.userId,
+          actorName: actor.name,
+          actorRole: actor.role,
+          action: 'CREATE_MIDTRANS_TRANSACTION_FAILED',
+          orderId,
+          projectId,
+          milestoneId: input.milestoneId,
+          newStatus: 'UNPAID',
+          details: snapRes.error || 'Gagal membuat transaksi Snap Midtrans.',
+        });
+        return {
+          ok: false,
+          httpStatus: snapRes.httpStatus || 503,
+          code: snapRes.code || 'MIDTRANS_ERROR',
+          error: snapRes.error,
+        };
+      }
+
+      const escrowInfo = this.resolveEscrowAdapter().getInfo();
+      const nowIso = new Date().toISOString();
+      const txRecord: PaymentTransactionRecord = {
+        id: this.genId('ptx'),
+        orderId,
+        projectId,
+        projectName,
+        contractId,
+        milestoneId: input.milestoneId,
+        payerUserId: actor.userId,
+        payerName: actor.name,
+        payerEmail: actor.email,
+        beneficiaryUserId: input.beneficiaryUserId,
+        beneficiaryName: input.beneficiaryName,
+        amount: amountCheck.amount,
+        currency: 'IDR',
+        paymentMethod: 'MIDTRANS_SNAP (Pending Channel Selection)',
+        paymentProvider: 'MIDTRANS_SNAP',
+        paymentStatus: 'PENDING',
+        custodyStatus: escrowInfo.enabled ? 'AWAITING_PROVIDER_CONFIRMATION' : 'NOT_CONFIGURED',
+        payoutStatus: 'NOT_REQUESTED',
+        snapToken: snapRes.token,
+        snapRedirectUrl: snapRes.redirectUrl,
+        custodyHolderName: escrowInfo.custodyHolderLabel,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        idempotencyKey,
+      };
+
+      this.paymentTransactions.unshift(txRecord);
+      this.appendLedgerEntry({
+        orderId,
+        projectId,
+        contractId,
+        milestoneId: input.milestoneId,
+        entryType: 'PAYMENT_INITIATED',
+        amount: amountCheck.amount,
+        currency: 'IDR',
+        paymentStatus: 'PENDING',
+        custodyStatus: txRecord.custodyStatus,
+        payoutStatus: 'NOT_REQUESTED',
+        referenceId: orderId,
+        actorName: actor.name,
+        notes: `Transaksi Midtrans Snap dibuat (Menunggu Pembayaran via QRIS / Virtual Account / Transfer Bank).`,
+      });
+      this.recalculateEscrowAccount(projectId, projectName, contractId, input.contractTotalValue);
+      this.appendAudit({
+        actorId: actor.userId,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'CREATE_MIDTRANS_TRANSACTION',
+        orderId,
+        projectId,
+        milestoneId: input.milestoneId,
+        previousStatus: 'UNPAID',
+        newStatus: 'PENDING',
+        details: `Order ${orderId} senilai Rp${amountCheck.amount.toLocaleString('id-ID')} dibuat pada Midtrans Snap.`,
+      });
+
+      await this.persistToAppsScriptIfConfigured();
+
+      return {
+        ok: true,
+        httpStatus: 200,
+        transaction: txRecord,
+        snapToken: snapRes.token,
+        redirectUrl: snapRes.redirectUrl,
+      };
+    });
+  }
+
+  /**
+   * Registers an order directly in memory ONLY for unit/integration tests verifying webhook processing.
+   * Not exposed via public HTTP endpoints.
+   */
+  public seedOrderForTest(record: PaymentTransactionRecord): void {
+    this.paymentTransactions.unshift(record);
+    this.recalculateEscrowAccount(record.projectId, record.projectName, record.contractId, record.amount);
+  }
+
+  /**
+   * Processes and cryptographically verifies official Midtrans Webhook Notification (POST /api/midtrans/notification).
+   */
+  public async processMidtransWebhook(
+    payload: {
+      order_id?: string;
+      status_code?: string;
+      gross_amount?: string;
+      signature_key?: string;
+      merchant_id?: string;
+      transaction_id?: string;
+      transaction_status?: string;
+      fraud_status?: string;
+      payment_type?: string;
+      settlement_time?: string;
+      transaction_time?: string;
+    },
+    options?: { skipRemoteStatusRecheck?: boolean; fetchImpl?: typeof fetch }
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    result: 'PROCESSED' | 'DUPLICATE_IGNORED' | 'REJECTED';
+    reason?: string;
+    transaction?: PaymentTransactionRecord;
+  }> {
+    const nowIso = new Date().toISOString();
+    const orderId = sanitizeText(payload.order_id, 100);
+    const statusCode = sanitizeText(payload.status_code, 20);
+    const grossAmountRaw = sanitizeText(payload.gross_amount, 40);
+    const signatureKey = sanitizeText(payload.signature_key, 200);
+    const merchantId = sanitizeText(payload.merchant_id, 80);
+    const transactionId = sanitizeText(payload.transaction_id, 100);
+    const transactionStatus = sanitizeText(payload.transaction_status, 40).toLowerCase();
+    const fraudStatus = sanitizeText(payload.fraud_status || 'accept', 40).toLowerCase();
+    const paymentType = sanitizeText(payload.payment_type || 'midtrans_snap', 60);
+
+    const cfg = getMidtransRuntimeConfig();
+    const idempotencyKey = `${orderId}:${transactionId || 'notx'}:${transactionStatus}:${statusCode}`;
+
+    // 1. Verify official SHA-512 signature
+    const signatureValid = verifyMidtransWebhookSignature({
+      orderId,
+      statusCode,
+      grossAmount: grossAmountRaw,
+      signatureKey,
+      serverKey: cfg.serverKey,
+      signatureSecretKey: cfg.signatureSecretKey,
+    });
+
+    const merchantValid =
+      !cfg.merchantId || !merchantId || cfg.merchantId === merchantId;
+
+    if (!signatureValid) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'MIDTRANS',
+        orderId: orderId || 'UNKNOWN',
+        transactionId,
+        transactionStatus: transactionStatus || 'unknown',
+        grossAmount: grossAmountRaw,
+        signatureValid: false,
+        merchantValid,
+        idempotencyKey,
+        processingResult: 'REJECTED',
+        rejectionReason: 'INVALID_SIGNATURE',
+        receivedAt: nowIso,
+      });
+      this.appendAudit({
+        actorId: 'webhook-midtrans',
+        actorName: 'Midtrans Webhook Guard',
+        actorRole: 'SYSTEM',
+        action: 'WEBHOOK_REJECTED_INVALID_SIGNATURE',
+        orderId,
+        details: `Webhook ditolak: signature_key tidak valid untuk order_id ${orderId || 'UNKNOWN'}.`,
+      });
+      return {
+        ok: false,
+        httpStatus: 401,
+        result: 'REJECTED',
+        reason: 'Signature Midtrans tidak valid.',
+      };
+    }
+
+    // 2. Validate merchant_id
+    if (!merchantValid) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'MIDTRANS',
+        orderId,
+        transactionId,
+        transactionStatus,
+        grossAmount: grossAmountRaw,
+        signatureValid: true,
+        merchantValid: false,
+        idempotencyKey,
+        processingResult: 'REJECTED',
+        rejectionReason: 'MERCHANT_ID_MISMATCH',
+        receivedAt: nowIso,
+      });
+      return {
+        ok: false,
+        httpStatus: 403,
+        result: 'REJECTED',
+        reason: 'merchant_id tidak cocok dengan konfigurasi merchant SmartBuild.',
+      };
+    }
+
+    // 3. Validate order_id exists in server-authoritative ledger
+    const existingTx = this.paymentTransactions.find((t) => t.orderId === orderId);
+    if (!existingTx) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'MIDTRANS',
+        orderId: orderId || 'UNKNOWN',
+        transactionId,
+        transactionStatus,
+        grossAmount: grossAmountRaw,
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'REJECTED',
+        rejectionReason: 'ORDER_NOT_FOUND',
+        receivedAt: nowIso,
+      });
+      return {
+        ok: false,
+        httpStatus: 404,
+        result: 'REJECTED',
+        reason: `Order ID ${orderId} tidak dikenal di ledger server.`,
+      };
+    }
+
+    // 4. Validate gross_amount matches server-recorded order amount
+    const parsedGrossAmount = parseMidtransGrossAmount(grossAmountRaw);
+    if (parsedGrossAmount !== existingTx.amount) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'MIDTRANS',
+        orderId,
+        transactionId,
+        transactionStatus,
+        grossAmount: grossAmountRaw,
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'REJECTED',
+        rejectionReason: `AMOUNT_MISMATCH (expected ${existingTx.amount}, got ${parsedGrossAmount})`,
+        receivedAt: nowIso,
+      });
+      this.appendAudit({
+        actorId: 'webhook-midtrans',
+        actorName: 'Midtrans Webhook Guard',
+        actorRole: 'SYSTEM',
+        action: 'WEBHOOK_REJECTED_AMOUNT_MISMATCH',
+        orderId,
+        projectId: existingTx.projectId,
+        details: `Nominal webhook (${parsedGrossAmount}) tidak sesuai dengan nilai order server (${existingTx.amount}).`,
+      });
+      return {
+        ok: false,
+        httpStatus: 400,
+        result: 'REJECTED',
+        reason: `Nominal transaksi tidak cocok (diharapkan ${existingTx.amount}, diterima ${parsedGrossAmount}).`,
+      };
+    }
+
+    // 5. Idempotency check (prevent duplicate balance/ledger updates)
+    if (this.processedWebhookKeys.has(idempotencyKey)) {
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'MIDTRANS',
+        orderId,
+        transactionId,
+        transactionStatus,
+        grossAmount: grossAmountRaw,
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'DUPLICATE_IGNORED',
+        receivedAt: nowIso,
+      });
+      return {
+        ok: true,
+        httpStatus: 200,
+        result: 'DUPLICATE_IGNORED',
+        transaction: existingTx,
+      };
+    }
+
+    return this.withLock(`webhook:${orderId}`, async () => {
+      // Optional cross-verification against Midtrans Status API when online
+      let verifiedTxStatus = transactionStatus;
+      let verifiedFraudStatus = fraudStatus;
+      let verifiedPaymentType = paymentType;
+      let verifiedMidtransTxId = transactionId;
+
+      if (!options?.skipRemoteStatusRecheck && cfg.serverKey) {
+        const statusCheck = await fetchMidtransTransactionStatus(
+          orderId,
+          options?.fetchImpl || fetch
+        );
+        if (statusCheck.ok && statusCheck.data) {
+          verifiedTxStatus = String(statusCheck.data.transaction_status).toLowerCase();
+          verifiedFraudStatus = String(statusCheck.data.fraud_status || 'accept').toLowerCase();
+          verifiedPaymentType = statusCheck.data.payment_type || verifiedPaymentType;
+          verifiedMidtransTxId = statusCheck.data.transaction_id || verifiedMidtransTxId;
+        }
+      }
+
+      const nextPaymentStatus = mapMidtransStatusToPaymentStatus(
+        verifiedTxStatus,
+        verifiedFraudStatus
+      );
+      const prevPaymentStatus = existingTx.paymentStatus;
+      const escrowAdapter = this.resolveEscrowAdapter();
+      const escrowInfo = escrowAdapter.getInfo();
+
+      let nextCustodyStatus: EscrowCustodyStatus = existingTx.custodyStatus;
+      let custodyRef = existingTx.custodyReference;
+      let heldAt = existingTx.heldAt;
+
+      // STRICT RULE (BAGIAN 6):
+      // Midtrans SETTLEMENT -> paymentStatus = PAID, NEVER automatically HELD_CONFIRMED!
+      if (nextPaymentStatus === 'PAID') {
+        if (escrowInfo.enabled) {
+          const holdCheck = await escrowAdapter.verifyCustodyHold({
+            orderId,
+            projectId: existingTx.projectId,
+            contractId: existingTx.contractId,
+            amount: existingTx.amount,
+            midtransTransactionId: verifiedMidtransTxId,
+          });
+          nextCustodyStatus = holdCheck.custodyStatus;
+          custodyRef = holdCheck.custodyReference;
+          heldAt = holdCheck.heldAt;
+        } else {
+          nextCustodyStatus = 'NOT_CONFIGURED';
+        }
+      } else if (nextPaymentStatus === 'REFUNDED') {
+        nextCustodyStatus = 'REFUNDED';
+      }
+
+      existingTx.paymentStatus = nextPaymentStatus;
+      existingTx.custodyStatus = nextCustodyStatus;
+      existingTx.custodyReference = custodyRef;
+      existingTx.custodyHolderName = escrowInfo.custodyHolderLabel;
+      existingTx.midtransTransactionId = verifiedMidtransTxId || existingTx.midtransTransactionId;
+      existingTx.midtransTransactionStatus = verifiedTxStatus;
+      existingTx.midtransFraudStatus = verifiedFraudStatus;
+      existingTx.paymentMethod = verifiedPaymentType.toUpperCase();
+      existingTx.updatedAt = nowIso;
+      if (nextPaymentStatus === 'PAID' && !existingTx.paidAt) {
+        existingTx.paidAt = payload.settlement_time || nowIso;
+      }
+      if (heldAt) {
+        existingTx.heldAt = heldAt;
+      }
+
+      this.processedWebhookKeys.add(idempotencyKey);
+      this.webhookEvents.unshift({
+        id: this.genId('whk'),
+        provider: 'MIDTRANS',
+        orderId,
+        transactionId: verifiedMidtransTxId,
+        transactionStatus: verifiedTxStatus,
+        grossAmount: grossAmountRaw,
+        signatureValid: true,
+        merchantValid: true,
+        idempotencyKey,
+        processingResult: 'PROCESSED',
+        receivedAt: nowIso,
+      });
+
+      if (nextPaymentStatus === 'PAID' && prevPaymentStatus !== 'PAID') {
+        this.appendLedgerEntry({
+          orderId,
+          projectId: existingTx.projectId,
+          contractId: existingTx.contractId,
+          milestoneId: existingTx.milestoneId,
+          entryType: nextCustodyStatus === 'HELD_CONFIRMED' ? 'CUSTODY_HOLD_CONFIRMED' : 'GATEWAY_SETTLED',
+          amount: existingTx.amount,
+          currency: 'IDR',
+          paymentStatus: nextPaymentStatus,
+          custodyStatus: nextCustodyStatus,
+          payoutStatus: existingTx.payoutStatus,
+          referenceId: verifiedMidtransTxId || orderId,
+          actorName: 'Midtrans Webhook',
+          notes:
+            nextCustodyStatus === 'HELD_CONFIRMED'
+              ? `Pembayaran terkonfirmasi PAID dan dana dikonfirmasi HELD_CONFIRMED oleh ${escrowInfo.providerName} (${custodyRef}).`
+              : `Pembayaran terkonfirmasi PAID (Midtrans ${verifiedTxStatus}). Status custody: ${nextCustodyStatus} (bukan HELD_CONFIRMED sampai mitra escrow resmi mengonfirmasi).`,
+        });
+      } else if (nextPaymentStatus === 'REFUNDED' && prevPaymentStatus !== 'REFUNDED') {
+        this.appendLedgerEntry({
+          orderId,
+          projectId: existingTx.projectId,
+          contractId: existingTx.contractId,
+          milestoneId: existingTx.milestoneId,
+          entryType: 'REFUND_RECORDED',
+          amount: existingTx.amount,
+          currency: 'IDR',
+          paymentStatus: 'REFUNDED',
+          custodyStatus: 'REFUNDED',
+          payoutStatus: existingTx.payoutStatus,
+          referenceId: verifiedMidtransTxId || orderId,
+          actorName: 'Midtrans Webhook',
+          notes: `Transaksi dikembalikan (Midtrans ${verifiedTxStatus}).`,
+        });
+      }
+
+      this.recalculateEscrowAccount(
+        existingTx.projectId,
+        existingTx.projectName,
+        existingTx.contractId
+      );
+
+      this.appendAudit({
+        actorId: 'webhook-midtrans',
+        actorName: 'Midtrans Webhook',
+        actorRole: 'SYSTEM',
+        action: 'MIDTRANS_WEBHOOK_PROCESSED',
+        orderId,
+        projectId: existingTx.projectId,
+        previousStatus: prevPaymentStatus,
+        newStatus: `${nextPaymentStatus} / Custody:${nextCustodyStatus}`,
+        details: `Notifikasi Midtrans (${verifiedTxStatus}) terverifikasi. PaymentStatus=${nextPaymentStatus}, CustodyStatus=${nextCustodyStatus}.`,
+      });
+
+      await this.persistToAppsScriptIfConfigured();
+
+      return {
+        ok: true,
+        httpStatus: 200,
+        result: 'PROCESSED',
+        transaction: existingTx,
+      };
+    });
+  }
+
+  /**
+   * Synchronizes a single order status directly with Midtrans Status API (GET /api/midtrans/status).
+   */
+  public async refreshOrderStatusFromMidtrans(
+    orderId: string,
+    fetchImpl: typeof fetch = fetch
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    error?: string;
+    transaction?: PaymentTransactionRecord;
+    midtransRawStatus?: string;
+  }> {
+    const cleanOrderId = sanitizeText(orderId, 100);
+    const existingTx = this.paymentTransactions.find((t) => t.orderId === cleanOrderId);
+    if (!existingTx) {
+      return {
+        ok: false,
+        httpStatus: 404,
+        error: `Order ID ${cleanOrderId} tidak ditemukan di server ledger.`,
+      };
+    }
+
+    const remote = await fetchMidtransTransactionStatus(cleanOrderId, fetchImpl);
+    if (!remote.ok || !remote.data) {
+      return {
+        ok: true,
+        httpStatus: 200,
+        transaction: existingTx,
+        error: remote.error,
+      };
+    }
+
+    const mapped = mapMidtransStatusToPaymentStatus(
+      remote.data.transaction_status,
+      remote.data.fraud_status
+    );
+    const prev = existingTx.paymentStatus;
+    const nowIso = new Date().toISOString();
+
+    existingTx.paymentStatus = mapped;
+    existingTx.midtransTransactionId = remote.data.transaction_id || existingTx.midtransTransactionId;
+    existingTx.midtransTransactionStatus = remote.data.transaction_status;
+    existingTx.midtransFraudStatus = remote.data.fraud_status;
+    if (remote.data.payment_type) {
+      existingTx.paymentMethod = remote.data.payment_type.toUpperCase();
+    }
+    if (mapped === 'PAID' && !existingTx.paidAt) {
+      existingTx.paidAt = remote.data.settlement_time || nowIso;
+    }
+    existingTx.updatedAt = nowIso;
+
+    // Again: NEVER auto-flip custodyStatus to HELD_CONFIRMED without escrow provider confirmation
+    const escrowInfo = this.resolveEscrowAdapter().getInfo();
+    if (mapped === 'PAID' && !escrowInfo.enabled) {
+      existingTx.custodyStatus = 'NOT_CONFIGURED';
+    }
+
+    if (mapped !== prev) {
+      this.recalculateEscrowAccount(
+        existingTx.projectId,
+        existingTx.projectName,
+        existingTx.contractId
+      );
+      this.appendAudit({
+        actorId: 'midtrans-status-api',
+        actorName: 'Midtrans Status Reconciler',
+        actorRole: 'SYSTEM',
+        action: 'STATUS_RECONCILED',
+        orderId: cleanOrderId,
+        projectId: existingTx.projectId,
+        previousStatus: prev,
+        newStatus: `${mapped} / Custody:${existingTx.custodyStatus}`,
+        details: `Sinkronisasi ulang dari Midtrans Status API: transaction_status=${remote.data.transaction_status}.`,
+      });
+      await this.persistToAppsScriptIfConfigured();
+    }
+
+    return {
+      ok: true,
+      httpStatus: 200,
+      transaction: existingTx,
+      midtransRawStatus: remote.data.transaction_status,
+    };
+  }
+
+  /**
+   * Creates a milestone release request after validating ALL contract & dispute prerequisites.
+   * Strictly refuses to declare RELEASE_CONFIRMED unless a real escrow provider confirms release.
+   */
+  public async createMilestoneReleaseRequest(
+    actor: AuthenticatedSessionUser,
+    input: {
+      projectId: string;
+      projectName: string;
+      contractId: string;
+      contractTotalValue: number;
+      milestoneId: string;
+      milestoneName: string;
+      milestonePercentage: number;
+      allMilestonesTotalPercentage?: number;
+      progressPercentage: number;
+      verifierApproved: boolean;
+      verifierName?: string;
+      ownerApproved: boolean;
+      ownerName?: string;
+      hasActiveDispute: boolean;
+      contractorUserId: string;
+      contractorName: string;
+      beneficiaryBankName: string;
+      beneficiaryAccountNumber: string;
+      beneficiaryAccountHolder: string;
+      depositorUserId?: string;
+      depositorAccountNumber?: string;
+    }
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    code?: string;
+    error?: string;
+    releaseRequest?: EscrowReleaseRequestRecord;
+  }> {
+    if (actor.role !== 'client' && actor.role !== 'super_admin' && actor.role !== 'verifikator') {
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: 'FORBIDDEN_ROLE',
+        error: 'Role Anda tidak memiliki otorisasi untuk membuat permintaan pencairan milestone.',
+      };
+    }
+
+    if (
+      input.allMilestonesTotalPercentage !== undefined &&
+      Math.round(input.allMilestonesTotalPercentage) > 100
+    ) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'MILESTONE_PERCENTAGE_EXCEEDS_100',
+        error: 'Total persentase seluruh milestone kontrak melebihi 100%.',
+      };
+    }
+
+    if (input.hasActiveDispute) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'ACTIVE_DISPUTE_BLOCK',
+        error:
+          'Release ditolak: terdapat sengketa aktif pada proyek/milestone ini. Pencairan ditahan hingga sengketa selesai.',
+      };
+    }
+
+    if (Number(input.progressPercentage) < 100) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'PROGRESS_INCOMPLETE',
+        error: `Progres milestone masih ${input.progressPercentage}%. Syarat pencairan membutuhkan progres terverifikasi 100%.`,
+      };
+    }
+
+    if (!input.verifierApproved) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'VERIFIER_APPROVAL_REQUIRED',
+        error: 'Persetujuan Verifikator / Pengawas wajib dipenuhi sebelum release request dapat dibuat.',
+      };
+    }
+
+    if (!input.ownerApproved) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'OWNER_APPROVAL_REQUIRED',
+        error: 'Persetujuan Pemilik Proyek wajib dipenuhi sebelum release request dapat dibuat.',
+      };
+    }
+
+    const beneficiaryCheck = validateBeneficiaryProfile({
+      beneficiaryUserId: input.contractorUserId,
+      beneficiaryBankName: input.beneficiaryBankName,
+      beneficiaryAccountNumber: input.beneficiaryAccountNumber,
+      beneficiaryAccountHolder: input.beneficiaryAccountHolder,
+      depositorUserId: input.depositorUserId,
+      depositorAccountNumber: input.depositorAccountNumber,
+    });
+    if (!beneficiaryCheck.valid) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'INVALID_BENEFICIARY',
+        error: beneficiaryCheck.reason,
+      };
+    }
+
+    const duplicateRelease = this.releaseRequests.find(
+      (r) =>
+        r.milestoneId === input.milestoneId &&
+        (r.status === 'RELEASE_REQUESTED' ||
+          r.status === 'RELEASE_CONFIRMED' ||
+          r.status === 'READY_FOR_CUSTODY_RELEASE')
+    );
+    if (duplicateRelease) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'DUPLICATE_RELEASE_REQUEST',
+        error: `Release request untuk milestone ini sudah terdaftar (${duplicateRelease.id}, status: ${duplicateRelease.status}).`,
+      };
+    }
+
+    const amountCalc = this.resolveAuthoritativePaymentAmount({
+      contractId: input.contractId,
+      contractTotalValue: input.contractTotalValue,
+      milestoneId: input.milestoneId,
+      milestonePercentage: input.milestonePercentage,
+    });
+    if (!amountCalc.ok) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'INVALID_MILESTONE_AMOUNT',
+        error: amountCalc.error,
+      };
+    }
+
+    return this.withLock(`release:${input.milestoneId}`, async () => {
+      const escrowAdapter = this.resolveEscrowAdapter();
+      const escrowInfo = escrowAdapter.getInfo();
+      const account = this.recalculateEscrowAccount(
+        input.projectId,
+        input.projectName,
+        input.contractId,
+        input.contractTotalValue
+      );
+
+      const nowIso = new Date().toISOString();
+      const hasConfirmedCustody =
+        escrowInfo.enabled &&
+        account.custodyStatus === 'HELD_CONFIRMED' &&
+        account.confirmedHeldBalance >= amountCalc.amount;
+
+      let status: EscrowReleaseRequestRecord['status'] = 'BLOCKED_ESCROW_NOT_CONFIGURED';
+      let reason =
+        'Persetujuan milestone & verifikator terpenuhi, namun layanan Mitra Escrow Custody belum dikonfigurasi/belum mengonfirmasi penahanan dana (HELD_CONFIRMED). Dana BELUM dicairkan.';
+
+      if (hasConfirmedCustody) {
+        const providerRes = await escrowAdapter.submitReleaseInstruction({
+          releaseRequestId: this.genId('rel'),
+          custodyReference: account.custodyReference,
+          amount: amountCalc.amount,
+          milestoneId: input.milestoneId,
+          beneficiaryBankName: input.beneficiaryBankName,
+          beneficiaryAccountNumber: input.beneficiaryAccountNumber,
+          beneficiaryAccountHolder: input.beneficiaryAccountHolder,
+        });
+        if (providerRes.approvedByProvider) {
+          status = 'RELEASE_REQUESTED';
+          reason = providerRes.reason;
+        } else {
+          status = 'READY_FOR_CUSTODY_RELEASE';
+          reason = providerRes.reason;
+        }
+      }
+
+      const record: EscrowReleaseRequestRecord = {
+        id: this.genId('rel'),
+        projectId: sanitizeText(input.projectId, 64),
+        projectName: sanitizeText(input.projectName, 160),
+        contractId: sanitizeText(input.contractId, 64),
+        milestoneId: sanitizeText(input.milestoneId, 64),
+        milestoneName: sanitizeText(input.milestoneName, 120),
+        milestonePercentage: Number(input.milestonePercentage),
+        amount: amountCalc.amount,
+        currency: 'IDR',
+        contractorUserId: sanitizeText(input.contractorUserId, 64),
+        contractorName: sanitizeText(input.contractorName, 120),
+        beneficiaryBankName: sanitizeText(input.beneficiaryBankName, 80),
+        beneficiaryAccountNumber: sanitizeText(input.beneficiaryAccountNumber, 40),
+        beneficiaryAccountHolder: sanitizeText(input.beneficiaryAccountHolder, 120),
+        progressPercentage: Number(input.progressPercentage),
+        verifierApproved: true,
+        verifierName: sanitizeText(input.verifierName || 'Verifikator', 120),
+        ownerApproved: true,
+        ownerName: sanitizeText(input.ownerName || actor.name, 120),
+        hasActiveDispute: false,
+        custodyStatusAtRequest: account.custodyStatus,
+        status,
+        custodyReference: account.custodyReference,
+        approvedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        reason,
+      };
+
+      this.releaseRequests.unshift(record);
+      this.appendLedgerEntry({
+        orderId: account.custodyReference || record.id,
+        projectId: record.projectId,
+        contractId: record.contractId,
+        milestoneId: record.milestoneId,
+        entryType: 'RELEASE_REQUESTED',
+        amount: record.amount,
+        currency: 'IDR',
+        paymentStatus: account.totalPaidViaGateway > 0 ? 'PAID' : 'UNPAID',
+        custodyStatus: hasConfirmedCustody ? 'RELEASE_REQUESTED' : account.custodyStatus,
+        payoutStatus: 'NOT_REQUESTED',
+        referenceId: record.id,
+        actorName: actor.name,
+        notes: reason,
+      });
+
+      this.recalculateEscrowAccount(record.projectId, record.projectName, record.contractId);
+      this.appendAudit({
+        actorId: actor.userId,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'CREATE_MILESTONE_RELEASE_REQUEST',
+        projectId: record.projectId,
+        milestoneId: record.milestoneId,
+        newStatus: status,
+        details: `Release request ${record.id} untuk ${record.milestoneName} (Rp${record.amount.toLocaleString(
+          'id-ID'
+        )}) dibuat dengan status ${status}.`,
+      });
+
+      await this.persistToAppsScriptIfConfigured();
+
+      return {
+        ok: true,
+        httpStatus: 200,
+        releaseRequest: record,
+      };
+    });
+  }
+
+  /**
+   * Executes a contractor payout strictly via separated payout provider adapter.
+   * Never returns success if payout provider is disabled, unconfigured, or fails.
+   */
+  public async executePayoutForRelease(
+    actor: AuthenticatedSessionUser,
+    input: {
+      releaseRequestId: string;
+      depositorUserId?: string;
+      depositorAccountNumber?: string;
+    },
+    fetchImpl: typeof fetch = fetch
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    code?: string;
+    error?: string;
+    payout?: PayoutTransactionRecord;
+  }> {
+    if (actor.role !== 'super_admin' && actor.role !== 'client') {
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: 'FORBIDDEN_ROLE',
+        error: 'Hanya Super Admin atau Pemilik Proyek yang berhak mengeksekusi pencairan dana (payout).',
+      };
+    }
+
+    const release = this.releaseRequests.find((r) => r.id === input.releaseRequestId);
+    if (!release) {
+      return {
+        ok: false,
+        httpStatus: 404,
+        code: 'RELEASE_REQUEST_NOT_FOUND',
+        error: 'Release request tidak ditemukan.',
+      };
+    }
+
+    if (release.hasActiveDispute || release.status === 'BLOCKED_DISPUTE') {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'DISPUTE_ACTIVE',
+        error: 'Payout diblokir karena terdapat sengketa aktif.',
+      };
+    }
+
+    // Prevent duplicate payout for the same release request or milestone
+    const existingPayout = this.payoutTransactions.find(
+      (p) =>
+        (p.releaseRequestId === release.id || p.milestoneId === release.milestoneId) &&
+        (p.status === 'COMPLETED' || p.status === 'PROCESSING' || p.status === 'PENDING_PROVIDER')
+    );
+    if (existingPayout) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        code: 'DUPLICATE_PAYOUT_BLOCKED',
+        error: `Payout duplikat dicegah: pencairan untuk milestone ini sudah ada (${existingPayout.uniqueReference}, status: ${existingPayout.status}).`,
+      };
+    }
+
+    const beneficiaryCheck = validateBeneficiaryProfile({
+      beneficiaryUserId: release.contractorUserId,
+      beneficiaryBankName: release.beneficiaryBankName,
+      beneficiaryAccountNumber: release.beneficiaryAccountNumber,
+      beneficiaryAccountHolder: release.beneficiaryAccountHolder,
+      depositorUserId: input.depositorUserId,
+      depositorAccountNumber: input.depositorAccountNumber,
+    });
+    if (!beneficiaryCheck.valid) {
+      return {
+        ok: false,
+        httpStatus: 400,
+        code: 'INVALID_BENEFICIARY',
+        error: beneficiaryCheck.reason,
+      };
+    }
+
+    return this.withLock(`payout:${release.id}`, async () => {
+      const nowIso = new Date().toISOString();
+      const uniqueReference = `SB-PAYOUT-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const payoutCfg = getPayoutRuntimeConfig();
+
+      const providerResult = await executeContractorPayout(
+        {
+          uniqueReference,
+          amount: release.amount,
+          beneficiaryName: release.beneficiaryAccountHolder,
+          beneficiaryBank: release.beneficiaryBankName,
+          beneficiaryAccount: release.beneficiaryAccountNumber,
+          notes: `SmartBuild ${release.milestoneName} (${release.projectName})`,
+        },
+        fetchImpl
+      );
+
+      const payoutRecord: PayoutTransactionRecord = {
+        id: this.genId('pout'),
+        releaseRequestId: release.id,
+        projectId: release.projectId,
+        projectName: release.projectName,
+        contractId: release.contractId,
+        milestoneId: release.milestoneId,
+        milestoneName: release.milestoneName,
+        uniqueReference,
+        providerName: payoutCfg.provider,
+        amount: release.amount,
+        adminFee: providerResult.adminFee,
+        transferFee: providerResult.transferFee,
+        netAmount: Math.max(0, release.amount - providerResult.adminFee - providerResult.transferFee),
+        currency: 'IDR',
+        beneficiaryUserId: release.contractorUserId,
+        beneficiaryBankName: release.beneficiaryBankName,
+        beneficiaryAccountNumber: release.beneficiaryAccountNumber,
+        beneficiaryAccountHolder: release.beneficiaryAccountHolder,
+        status: providerResult.status,
+        providerPayoutReference: providerResult.providerPayoutReference,
+        failureReason: providerResult.error,
+        createdAt: nowIso,
+        completedAt: providerResult.status === 'COMPLETED' ? nowIso : undefined,
+        updatedAt: nowIso,
+      };
+
+      this.payoutTransactions.unshift(payoutRecord);
+
+      if (providerResult.ok && providerResult.status === 'COMPLETED') {
+        release.status = 'RELEASE_CONFIRMED';
+        release.payoutReference = providerResult.providerPayoutReference || uniqueReference;
+        release.updatedAt = nowIso;
+        this.appendLedgerEntry({
+          orderId: uniqueReference,
+          projectId: release.projectId,
+          contractId: release.contractId,
+          milestoneId: release.milestoneId,
+          entryType: 'PAYOUT_CONFIRMED',
+          amount: release.amount,
+          currency: 'IDR',
+          paymentStatus: 'PAID',
+          custodyStatus: 'RELEASE_CONFIRMED',
+          payoutStatus: 'COMPLETED',
+          referenceId: payoutRecord.providerPayoutReference || uniqueReference,
+          actorName: actor.name,
+          notes: `Pencairan berhasil dikonfirmasi oleh ${payoutCfg.provider} ke ${release.beneficiaryBankName} ${release.beneficiaryAccountNumber}.`,
+        });
+      }
+
+      this.recalculateEscrowAccount(release.projectId, release.projectName, release.contractId);
+      this.appendAudit({
+        actorId: actor.userId,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: providerResult.ok ? 'PAYOUT_SUBMITTED' : 'PAYOUT_BLOCKED_OR_FAILED',
+        projectId: release.projectId,
+        milestoneId: release.milestoneId,
+        newStatus: providerResult.status,
+        details: providerResult.ok
+          ? `Payout ${uniqueReference} diproses via ${payoutCfg.provider} (${providerResult.status}).`
+          : `Payout ${uniqueReference} tidak dieksekusi: ${providerResult.error}`,
+      });
+
+      await this.persistToAppsScriptIfConfigured();
+
+      if (!providerResult.ok) {
+        return {
+          ok: false,
+          httpStatus: providerResult.status === 'BLOCKED_NOT_CONFIGURED' ? 503 : 502,
+          code: providerResult.status,
+          error: providerResult.error,
+          payout: payoutRecord,
+        };
+      }
+
+      return {
+        ok: true,
+        httpStatus: 200,
+        payout: payoutRecord,
+      };
+    });
+  }
+}
+
+export const globalFinancialLedger = new FinancialLedgerEngine();

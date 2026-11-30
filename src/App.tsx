@@ -85,9 +85,12 @@ import {
 } from './components/PaymentsTransactionsReportsView';
 import {
   DisputeManagementView,
-  EscrowDepositSubmitPayload,
   EscrowWorkflowView,
 } from './components/EscrowAndDisputesView';
+import {
+  clearPaymentSessionToken,
+  ensurePaymentSession,
+} from './services/paymentApiService';
 import {
   AuditTrailProtectedView,
   MfaAndPinSecurityView,
@@ -159,12 +162,22 @@ export default function App() {
   const [isOwnerUsersUnlocked, setIsOwnerUsersUnlocked] = useState(false);
   const [isOwnerSettingsUnlocked, setIsOwnerSettingsUnlocked] = useState(false);
   const [isOwnerMfaUnlocked, setIsOwnerMfaUnlocked] = useState(false);
+  const [hasActiveDisputes, setHasActiveDisputes] = useState(false);
   const [isSyncingDevices, setIsSyncingDevices] = useState(false);
   const [justSyncedDevices, setJustSyncedDevices] = useState(false);
   const [syncToastMessage, setSyncToastMessage] = useState<string>('');
   const [lastCrossDeviceSyncTime, setLastCrossDeviceSyncTime] = useState<string>(() =>
     new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
   );
+
+  // Sync in-memory server Bearer session whenever active user changes
+  useEffect(() => {
+    if (currentUser) {
+      void ensurePaymentSession(currentUser);
+    } else {
+      clearPaymentSessionToken();
+    }
+  }, [currentUser]);
 
   // Refs to prevent redundant re-renders, infinite BroadcastChannel loops, and concurrent sync storms
   const lastDbJsonRef = useRef<string>('');
@@ -566,7 +579,14 @@ export default function App() {
   };
 
   // Helper to create full Contract, 4 Milestones, 4 Payment Schedules, BIM 3D Model, and SmartContractConfig for a new manual project
-  const createStandardProjectScaffold = (project: Project, indexNumber: number) => {
+  const createStandardProjectScaffold = (
+    project: Project,
+    indexNumber: number,
+    usersList: User[] = db.users
+  ) => {
+    const contractorProfile =
+      usersList.find((u) => u.id === project.contractorId) ||
+      usersList.find((u) => u.role === 'contractor');
     const contractId = `ctr-${project.id}`;
     const contractNumber = `KTR/SB/2026/LIVE/${String(indexNumber).padStart(3, '0')}`;
     const contract: Contract = {
@@ -579,9 +599,9 @@ export default function App() {
       durationDays: 180,
       contractDate: project.startDate,
       paymentTerms:
-        'Pembayaran termin otomatis dicairkan dari Brankas Smart Contract Escrow ke Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM setelah verifikasi tahapan disetujui 100%.',
+        'Pembayaran proyek diproses via Midtrans Snap API, penahanan dana mengikuti konfirmasi Mitra Escrow, dan pencairan termin ke rekening profil kontraktor terverifikasi diproses setelah verifikasi 100% dan Release Request disetujui.',
       rightsAndObligations:
-        'Pengguna Jasa (Citra) menyetorkan dana ke Smart Contract Escrow dan Penyedia Jasa (Muhajirin Kasim) melaksanakan pekerjaan konstruksi sesuai tahapan serta mengunggah bukti digital.',
+        'Pengguna Jasa menyetorkan pembayaran sesuai kontrak melalui payment gateway resmi dan Penyedia Jasa melaksanakan pekerjaan konstruksi sesuai tahapan serta mengunggah bukti digital.',
       cancellationClause: 'Pembatalan kontrak mengacu pada klausul penyelesaian sengketa konstruksi.',
       disputeResolution: 'Musyawarah mufakat dan mediasi berbasis bukti digital terverifikasi.',
       status: 'Aktif',
@@ -700,15 +720,15 @@ export default function App() {
       projectId: project.id,
       projectName: project.name,
       contractId,
-      contractAddress: `0x91A4F7B82C1E4D0059A8B3C2D1E0F9A8B7C6${String(indexNumber).padStart(4, '0')}`,
-      networkName: 'Polygon Amoy Testnet (Adapter Ready)',
+      contractAddress: `ESCROW-ACCOUNT-${project.code}`,
+      networkName: 'Midtrans Snap + Server Escrow Custody Adapter',
       deploymentStatus: 'Active (Simulasi Fungsional MVP)',
-      autoReleaseOnVerification: true,
-      requireClientCoSign: false,
-      beneficiaryName: 'MUHAJIRIN KASIM',
-      beneficiaryBank: 'Bank Mandiri',
-      beneficiaryAccountNumber: '1480025086508',
-      lastTxHash: `0xESCROW_INIT_${Date.now().toString(16)}`,
+      autoReleaseOnVerification: false,
+      requireClientCoSign: true,
+      beneficiaryName: contractorProfile?.bankAccountHolder || project.contractorName,
+      beneficiaryBank: contractorProfile?.bankName || '',
+      beneficiaryAccountNumber: contractorProfile?.bankAccountNumber || '',
+      lastTxHash: '',
       escrowTotalDeposited: 0,
       escrowLockedBalance: 0,
       escrowReleasedAmount: 0,
@@ -717,10 +737,10 @@ export default function App() {
         {
           id: generateUniqueId('scl'),
           timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
-          event: `SmartContractInitialized(${contractNumber},Nilai=${project.contractValue})`,
-          txHash: `0xESCROW_INIT_${Date.now().toString(16)}`,
-          status: 'SIMULATED_SUCCESS',
-          details: `Smart Contract Escrow untuk proyek "${project.name}" siap menerima setoran dana Escrow dari Citra.`,
+          event: `ContractRegistered(${contractNumber},Nilai=${project.contractValue})`,
+          txHash: '',
+          status: 'PENDING_RULE_CHECK',
+          details: `Kontrak proyek "${project.name}" terdaftar. Menunggu pembayaran resmi Midtrans Snap dan konfirmasi Mitra Escrow.`,
         },
       ],
     };
@@ -738,12 +758,12 @@ export default function App() {
         code: `PRJ-2026-${String(nextNum).padStart(3, '0')}`,
         isDemo: false,
       };
-      const scaffold = createStandardProjectScaffold(project, nextNum);
+      const scaffold = createStandardProjectScaffold(project, nextNum, prev.users);
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
         'CREATE_PROJECT',
         'Proyek Saya',
-        `Membuat proyek baru "${project.name}" (${project.code}) beserta Kontrak Digital, 4 Tahapan, & Brankas Smart Contract Escrow.`
+        `Membuat proyek baru "${project.name}" (${project.code}) beserta Kontrak Digital dan 4 Tahapan Pekerjaan.`
       );
       return {
         ...prev,
@@ -759,173 +779,6 @@ export default function App() {
     });
     showAutoSyncToast(
       `Proyek "${newProj.name}" berhasil dibuat secara manual & tersimpan otomatis ke database Apps Script.`
-    );
-  };
-
-  const handleDepositEscrow = (payload: EscrowDepositSubmitPayload) => {
-    setDb((prev) => {
-      const today = new Date().toISOString().split('T')[0];
-      const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
-      const txHash = `0xESCROW_DEPOSIT_${Date.now().toString(16)}c94a1f`;
-
-      let nextProjects = [...prev.projects];
-      let nextContracts = [...prev.contracts];
-      let nextMilestones = [...prev.contract_milestones];
-      let nextSchedules = [...prev.payment_schedules];
-      let nextBimModels = [...prev.bim_models];
-      let nextSmartContracts = [...prev.smart_contracts];
-
-      let targetProject = nextProjects.find((p) => p.id === payload.projectId);
-
-      if (payload.createNewProject || !targetProject) {
-        const nextNum = nextProjects.length + 1;
-        const createdProject: Project = {
-          id: generateUniqueId('prj'),
-          code: `PRJ-2026-${String(nextNum).padStart(3, '0')}`,
-          name:
-            payload.newProjectName?.trim() ||
-            'Pembangunan Rumah di Gang Mahanggi Tenggarong',
-          category: 'Residensial',
-          description: `Proyek konstruksi dengan pendanaan Smart Contract Escrow oleh Citra Ayu Deswina Maharani.`,
-          location: payload.newProjectLocation?.trim() || 'Gang Mahanggi, Tenggarong',
-          clientId: 'usr-client',
-          clientName: payload.depositorName || 'Citra Ayu Deswina Maharani',
-          contractorId: 'usr-contractor',
-          contractorName: 'Muhajirin Kasim',
-          verifikatorId: 'usr-verifier',
-          verifikatorName: 'Ir. Dian Permatasari, MT',
-          contractValue:
-            payload.newProjectContractValue && payload.newProjectContractValue > 0
-              ? payload.newProjectContractValue
-              : payload.amount,
-          startDate: today,
-          targetEndDate: '2027-05-30',
-          status: 'Dalam pengerjaan',
-          overallProgress: 0,
-          documents: [],
-          photos: [],
-          isDemo: false,
-        };
-        const scaffold = createStandardProjectScaffold(createdProject, nextNum);
-        targetProject = createdProject;
-        nextProjects = [createdProject, ...nextProjects];
-        nextContracts = [scaffold.contract, ...nextContracts];
-        nextMilestones = [...scaffold.milestones, ...nextMilestones];
-        nextSchedules = [...scaffold.schedules, ...nextSchedules];
-        nextBimModels = [scaffold.bimModel, ...nextBimModels];
-        nextSmartContracts = [scaffold.smartContract, ...nextSmartContracts];
-      }
-
-      const targetContract = nextContracts.find((c) => c.projectId === targetProject!.id);
-      let targetSc = nextSmartContracts.find((sc) => sc.projectId === targetProject!.id);
-      if (!targetSc) {
-        const scaffold = createStandardProjectScaffold(targetProject, nextProjects.length);
-        targetSc = scaffold.smartContract;
-        nextSmartContracts = [targetSc, ...nextSmartContracts];
-      }
-
-      const depositRecord: SmartContractConfig['escrowDeposits'] extends (infer U)[] | undefined
-        ? U
-        : never = {
-        id: generateUniqueId('esc-dep'),
-        projectId: targetProject.id,
-        projectName: targetProject.name,
-        contractId: targetContract?.id || targetSc.contractId,
-        depositorName: payload.depositorName || 'Citra Ayu Deswina Maharani',
-        depositorRole: payload.depositorRole || 'Pengguna Jasa / Project Owner (Citra)',
-        amount: payload.amount,
-        paymentMethod: payload.paymentMethod,
-        sourceBank: payload.sourceBank,
-        sourceAccountNumber: payload.sourceAccountNumber,
-        escrowVaultAddress: targetSc.contractAddress,
-        depositDate: `${nowTime} WIB`,
-        notes: payload.notes,
-        proofFileName: payload.proofFileName,
-        proofFileSize: payload.proofFileSize,
-        proofDataUrl: payload.proofDataUrl,
-        txHash,
-        status: 'Terkunci di Escrow',
-      };
-
-      const updatedSmartContracts: SmartContractConfig[] = nextSmartContracts.map((sc) => {
-        if (sc.id !== targetSc!.id) return sc;
-        const prevTotal = sc.escrowTotalDeposited || 0;
-        const prevReleased = sc.escrowReleasedAmount || 0;
-        const newTotal = prevTotal + payload.amount;
-        const newLocked = Math.max(0, newTotal - prevReleased);
-        return {
-          ...sc,
-          lastTxHash: txHash,
-          escrowTotalDeposited: newTotal,
-          escrowLockedBalance: newLocked,
-          escrowReleasedAmount: prevReleased,
-          escrowDeposits: [depositRecord, ...(sc.escrowDeposits || [])],
-          executionLogs: [
-            {
-              id: generateUniqueId('scl'),
-              timestamp: nowTime,
-              event: `EscrowFundsDeposited(${depositRecord.depositorName}, Rp${payload.amount.toLocaleString(
-                'id-ID'
-              )}, ${payload.paymentMethod})`,
-              txHash,
-              status: 'SIMULATED_SUCCESS' as const,
-              details: `Akun Citra menyetorkan dana sebesar Rp${payload.amount.toLocaleString(
-                'id-ID'
-              )} ke Brankas Smart Contract Escrow proyek "${targetProject!.name}" (${
-                payload.sourceBank
-              } · ${payload.sourceAccountNumber}).`,
-            },
-            ...sc.executionLogs,
-          ],
-        };
-      });
-
-      const newTransaction = {
-        id: generateNextTransactionId(prev.transactions),
-        date: today,
-        projectId: targetProject.id,
-        projectName: targetProject.name,
-        milestoneName: `Setoran Dana Escrow Smart Contract (H0 — ${payload.paymentMethod})`,
-        sender: `${depositRecord.depositorName} (${payload.sourceBank} ${payload.sourceAccountNumber})`,
-        receiver: `Brankas Smart Contract Escrow (${targetSc.contractAddress.slice(0, 12)}...)`,
-        nominal: payload.amount,
-        paymentMethod: 'Setoran Escrow Smart Contract' as const,
-        status: 'Berhasil' as const,
-        txHash,
-        isDemo: false,
-      };
-
-      const { nextLogs, nextNotifs } = appendLogAndNotif(
-        prev,
-        'ESCROW_DEPOSIT_FUNDS',
-        'Escrow Smart Contract',
-        `${depositRecord.depositorName} menyetorkan dana Rp${payload.amount.toLocaleString(
-          'id-ID'
-        )} ke Smart Contract dengan metode Escrow (${payload.paymentMethod}, ${
-          payload.sourceBank
-        } ${payload.sourceAccountNumber}) untuk proyek "${targetProject.name}".`,
-        'Pembayaran berhasil',
-        `Setoran Dana Escrow Berhasil: Rp${payload.amount.toLocaleString('id-ID')}`
-      );
-
-      return {
-        ...prev,
-        projects: nextProjects,
-        contracts: nextContracts,
-        contract_milestones: nextMilestones,
-        payment_schedules: nextSchedules,
-        bim_models: nextBimModels,
-        smart_contracts: updatedSmartContracts,
-        transactions: [newTransaction, ...prev.transactions],
-        activity_logs: nextLogs,
-        notifications: nextNotifs,
-      };
-    });
-
-    showAutoSyncToast(
-      `Setoran Dana Escrow Citra sebesar Rp${payload.amount.toLocaleString(
-        'id-ID'
-      )} berhasil dikunci di Smart Contract & tersimpan otomatis di Google Apps Script.`
     );
   };
 
@@ -1341,36 +1194,18 @@ export default function App() {
         };
       });
 
-      const scConfig = prev.smart_contracts.find(
-        (sc) => sc.projectId === targetVer.projectId
-      );
-      const autoRelease = scConfig?.autoReleaseOnVerification ?? true;
-      const today = new Date().toISOString().split('T')[0];
       const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
-      const simHash = `0xSIMULATED_${Date.now().toString(16)}a8f4c2`;
-      const proofRef = `MANDIRI-AUTO-1480025086508-${Date.now().toString().slice(-4)}`;
 
-      let autoPaidSchedule: typeof prev.payment_schedules[0] | null = null;
-
+      // Pencairan tidak boleh dipalsukan langsung menjadi "Berhasil" di browser.
+      // Ketika verifikasi disetujui 100%, status termin berubah menjadi "Siap dibayarkan"
+      // agar diproses secara sah melalui /api/escrow/release-request dan /api/escrow/payout.
       const updatedSchedules = prev.payment_schedules.map((s) => {
         if (s.milestoneId !== targetVer.milestoneId) return s;
-        if (newStatus === 'Disetujui' && approvedPercentage >= 100 && autoRelease && s.status !== 'Berhasil') {
-          autoPaidSchedule = s;
-          return {
-            ...s,
-            status: 'Berhasil' as const,
-            verificationId,
-            approvedByClient: true,
-            paidAt: today,
-            txHash: simHash,
-            proofRef,
-          };
-        }
         const nextPayStatus = evaluateSmartContractPaymentTrigger(
           newStatus,
           approvedPercentage,
           s.status,
-          autoRelease
+          true
         );
         return {
           ...s,
@@ -1379,70 +1214,23 @@ export default function App() {
         };
       });
 
-      const targetProject = prev.projects.find((p) => p.id === targetVer.projectId);
-
-      const nextPayments = autoPaidSchedule
-        ? [
-            {
-              id: generateUniqueId('pay'),
-              scheduleId: (autoPaidSchedule as typeof prev.payment_schedules[0]).id,
-              projectId: targetVer.projectId,
-              projectName: targetVer.projectName,
-              termName: `${(autoPaidSchedule as typeof prev.payment_schedules[0]).milestoneName} (${(autoPaidSchedule as typeof prev.payment_schedules[0]).percentage}%) -> Bank Mandiri 1480025086508 (MUHAJIRIN KASIM)`,
-              amount: (autoPaidSchedule as typeof prev.payment_schedules[0]).nominal,
-              status: 'Berhasil' as const,
-              processedAt: nowTime,
-              proofNumber: proofRef,
-            },
-            ...prev.payments,
-          ]
-        : prev.payments;
-
-      const nextTransactions = autoPaidSchedule
-        ? [
-            {
-              id: generateNextTransactionId(prev.transactions),
-              date: today,
-              projectId: targetVer.projectId,
-              projectName: targetVer.projectName,
-              milestoneName: `${(autoPaidSchedule as typeof prev.payment_schedules[0]).milestoneName} (${(autoPaidSchedule as typeof prev.payment_schedules[0]).percentage}%)`,
-              sender: `${targetProject?.clientName || 'Citra Ayu Deswina Maharani'} (Pengguna Jasa)`,
-              receiver: 'MUHAJIRIN KASIM — Bank Mandiri 1480025086508 (Penyedia Jasa)',
-              nominal: (autoPaidSchedule as typeof prev.payment_schedules[0]).nominal,
-              paymentMethod: 'Simulasi Smart Contract Escrow (DEMO)' as const,
-              status: 'Berhasil (DEMO)' as const,
-              txHash: simHash,
-              isDemo: true,
-            },
-            ...prev.transactions,
-          ]
-        : prev.transactions;
-
       const updatedSmartContracts = prev.smart_contracts.map((sc) => {
         if (sc.projectId !== targetVer.projectId) return sc;
-        const payoutAmount = autoPaidSchedule
-          ? (autoPaidSchedule as typeof prev.payment_schedules[0]).nominal
-          : 0;
-        const nextReleased = (sc.escrowReleasedAmount || 0) + payoutAmount;
-        const nextLocked = Math.max(0, (sc.escrowTotalDeposited || 0) - nextReleased);
         return {
           ...sc,
-          lastTxHash: simHash,
-          escrowReleasedAmount: nextReleased,
-          escrowLockedBalance: nextLocked,
           executionLogs: [
             {
               id: generateUniqueId('scl'),
               timestamp: nowTime,
               event:
                 newStatus === 'Disetujui' && approvedPercentage >= 100
-                  ? `AutoPayoutReleased(${targetVer.milestoneName} -> Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM)`
+                  ? `MilestoneVerifiedReadyForRelease(${targetVer.milestoneName}, 100%)`
                   : `VerificationRecorded(${targetVer.milestoneName}, ${newStatus}, ${approvedPercentage}%)`,
-              txHash: simHash,
-              status: 'SIMULATED_SUCCESS' as const,
+              txHash: '',
+              status: 'PENDING_RULE_CHECK' as const,
               details:
                 newStatus === 'Disetujui' && approvedPercentage >= 100
-                  ? `Verifikasi tahapan ${targetVer.milestoneName} selesai 100%. Dana otomatis dibayarkan dari Escrow ke rekening MUHAJIRIN KASIM — Bank Mandiri (1480025086508).`
+                  ? `Verifikasi tahapan ${targetVer.milestoneName} selesai 100%. Termin berstatus Siap Diajukan Pencairan (Release Request) di modul Escrow Smart Contract.`
                   : `Status verifikasi tahapan ${targetVer.milestoneName}: ${newStatus}.`,
             },
             ...sc.executionLogs,
@@ -1455,12 +1243,12 @@ export default function App() {
         'PROCESS_VERIFICATION',
         'Verifikasi Pekerjaan',
         `Verifikasi tahapan "${targetVer.milestoneName}" (${targetVer.projectName}): ${newStatus} (${approvedPercentage}%).${
-          autoPaidSchedule
-            ? ' Pembayaran otomatis telah ditransfer ke MUHAJIRIN KASIM — Bank Mandiri 1480025086508.'
+          newStatus === 'Disetujui' && approvedPercentage >= 100
+            ? ' Tahapan siap diajukan pencairannya melalui Permintaan Pencairan (Release Request) pada menu Escrow Smart Contract.'
             : ''
         }`,
-        newStatus === 'Disetujui' ? 'Pembayaran berhasil' : 'Progres ditolak',
-        `Hasil Verifikasi & Pencairan Otomatis: ${targetVer.milestoneName} (${newStatus})`
+        newStatus === 'Disetujui' ? 'Progres disetujui' : 'Progres ditolak',
+        `Hasil Verifikasi: ${targetVer.milestoneName} (${newStatus})`
       );
 
       return {
@@ -1471,8 +1259,6 @@ export default function App() {
         projects: updatedProjects,
         bim_models: updatedBimModels,
         payment_schedules: updatedSchedules,
-        payments: nextPayments,
-        transactions: nextTransactions,
         smart_contracts: updatedSmartContracts,
         activity_logs: nextLogs,
         notifications: nextNotifs,
@@ -1480,99 +1266,12 @@ export default function App() {
     });
   };
 
-  const handleExecuteSimulatedPayment = (scheduleId: string) => {
-    setDb((prev) => {
-      const targetSch = prev.payment_schedules.find((s) => s.id === scheduleId);
-      if (!targetSch) return prev;
-
-      const today = new Date().toISOString().split('T')[0];
-      const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
-      const simTxHash = `0xSIMULATED_${Date.now().toString(16)}e91b44d0`;
-      const proofRef = `MANDIRI-AUTO-1480025086508-T${targetSch.termNumber}`;
-
-      const updatedSchedules = prev.payment_schedules.map((s) =>
-        s.id === scheduleId
-          ? {
-              ...s,
-              status: 'Berhasil' as const,
-              approvedByClient: true,
-              paidAt: today,
-              txHash: simTxHash,
-              proofRef,
-            }
-          : s
-      );
-
-      const targetProject = prev.projects.find((p) => p.id === targetSch.projectId);
-
-      const newTransaction = {
-        id: generateNextTransactionId(prev.transactions),
-        date: today,
-        projectId: targetSch.projectId,
-        projectName: targetSch.projectName,
-        milestoneName: `${targetSch.milestoneName} (${targetSch.percentage}%)`,
-        sender: `${targetProject?.clientName || 'Citra Ayu Deswina Maharani'} (Pengguna Jasa)`,
-        receiver: 'MUHAJIRIN KASIM — Bank Mandiri 1480025086508 (Penyedia Jasa)',
-        nominal: targetSch.nominal,
-        paymentMethod: 'Simulasi Smart Contract Escrow (DEMO)' as const,
-        status: 'Berhasil (DEMO)' as const,
-        txHash: simTxHash,
-        isDemo: true,
-      };
-
-      const newPayment = {
-        id: generateUniqueId('pay'),
-        scheduleId: targetSch.id,
-        projectId: targetSch.projectId,
-        projectName: targetSch.projectName,
-        termName: `${targetSch.milestoneName} (${targetSch.percentage}%) -> Bank Mandiri 1480025086508 (MUHAJIRIN KASIM)`,
-        amount: targetSch.nominal,
-        status: 'Berhasil' as const,
-        processedAt: nowTime,
-        proofNumber: proofRef,
-      };
-
-      const updatedSmartContracts = prev.smart_contracts.map((sc) =>
-        sc.projectId === targetSch.projectId
-          ? {
-              ...sc,
-              lastTxHash: simTxHash,
-              executionLogs: [
-                {
-                  id: generateUniqueId('scl'),
-                  timestamp: nowTime,
-                  event: `AutoPayoutReleased(${targetSch.milestoneName}, Rp${targetSch.nominal.toLocaleString('id-ID')} -> Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM)`,
-                  txHash: simTxHash,
-                  status: 'SIMULATED_SUCCESS' as const,
-                  details: `Pembayaran Termin #${targetSch.termNumber} otomatis dicairkan ke MUHAJIRIN KASIM — Bank Mandiri (1480025086508).`,
-                },
-                ...sc.executionLogs,
-              ],
-            }
-          : sc
-      );
-
-      const { nextLogs, nextNotifs } = appendLogAndNotif(
-        prev,
-        'EXECUTE_SIMULATED_PAYMENT',
-        'Pembayaran',
-        `Pembayaran ${targetSch.milestoneName} (${targetSch.projectName}) sebesar Rp${targetSch.nominal.toLocaleString(
-          'id-ID'
-        )} berhasil dicairkan ke MUHAJIRIN KASIM — Bank Mandiri 1480025086508.`,
-        'Pembayaran berhasil',
-        `Pembayaran Berhasil: ${targetSch.milestoneName} (Bank Mandiri 1480025086508)`
-      );
-
-      return {
-        ...prev,
-        payment_schedules: updatedSchedules,
-        payments: [newPayment, ...prev.payments],
-        transactions: [newTransaction, ...prev.transactions],
-        smart_contracts: updatedSmartContracts,
-        activity_logs: nextLogs,
-        notifications: nextNotifs,
-      };
-    });
+  // Tidak membuat transfer simulasi palsu; arahkan pengguna ke modul Escrow Release Request & Payout backend.
+  const handleExecuteSimulatedPayment = (_scheduleId: string) => {
+    setActiveMenu('escrow');
+    showAutoSyncToast(
+      'Silakan ajukan Permintaan Pencairan Milestone (Release Request) & Payout melalui server di modul Escrow Smart Contract.'
+    );
   };
 
   if (!currentUser) {
@@ -2119,13 +1818,18 @@ export default function App() {
             <EscrowWorkflowView
               db={db}
               currentUser={currentUser}
-              onDepositEscrow={handleDepositEscrow}
+              hasActiveDisputes={hasActiveDisputes}
+              onNavigateToProjects={() => setActiveMenu('projects')}
               onSwitchToCitra={() => handleRoleSwitch('usr-client')}
             />
           )}
 
           {activeMenu === 'disputes' && (
-            <DisputeManagementView db={db} currentUser={currentUser} />
+            <DisputeManagementView
+              db={db}
+              currentUser={currentUser}
+              onActiveDisputeChange={setHasActiveDisputes}
+            />
           )}
 
           {activeMenu === 'payments' && (

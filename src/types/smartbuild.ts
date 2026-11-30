@@ -272,7 +272,11 @@ export interface SmartContractConfig {
   projectName: string;
   contractId: string;
   contractAddress: string;
-  networkName: 'SmartBuild Local Simulation Ledger (DEMO)' | 'Polygon Amoy Testnet (Adapter Ready)' | 'Ethereum Sepolia Testnet (Adapter Ready)';
+  networkName:
+    | 'SmartBuild Local Simulation Ledger (DEMO)'
+    | 'Polygon Amoy Testnet (Adapter Ready)'
+    | 'Ethereum Sepolia Testnet (Adapter Ready)'
+    | 'Midtrans Snap + Server Escrow Custody Adapter';
   deploymentStatus: 'Active (Simulasi Fungsional MVP)' | 'Draft Konfigurasi' | 'Paused';
   autoReleaseOnVerification: boolean;
   requireClientCoSign: boolean;
@@ -289,7 +293,7 @@ export interface SmartContractConfig {
     timestamp: string;
     event: string;
     txHash: string;
-    status: 'SIMULATED_SUCCESS' | 'PENDING' | 'REVERTED';
+    status: 'SIMULATED_SUCCESS' | 'PENDING' | 'REVERTED' | 'PENDING_RULE_CHECK';
     details: string;
   }[];
 }
@@ -381,6 +385,235 @@ export interface ActivityLog {
   ipSimulation: string;
 }
 
+export type RealPaymentStatus =
+  | 'UNPAID'
+  | 'PENDING'
+  | 'PAID'
+  | 'FAILED'
+  | 'EXPIRED'
+  | 'REFUNDED';
+
+export type EscrowCustodyStatus =
+  | 'NOT_CONFIGURED'
+  | 'AWAITING_PROVIDER_CONFIRMATION'
+  | 'HELD_CONFIRMED'
+  | 'RELEASE_REQUESTED'
+  | 'RELEASE_CONFIRMED'
+  | 'DISPUTED'
+  | 'REFUNDED';
+
+export type PayoutTransactionStatus =
+  | 'NOT_REQUESTED'
+  | 'PENDING_PROVIDER'
+  | 'PROCESSING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'BLOCKED_NOT_CONFIGURED';
+
+export type EscrowProviderIntegrationStatus =
+  | 'ESCROW_PROVIDER_NOT_CONFIGURED'
+  | 'SANDBOX_CONNECTED'
+  | 'PRODUCTION_CONNECTED';
+
+export interface PaymentTransactionRecord {
+  id: string;
+  orderId: string;
+  projectId: string;
+  projectName: string;
+  contractId: string;
+  milestoneId?: string;
+  payerUserId: string;
+  payerName: string;
+  payerEmail: string;
+  beneficiaryUserId?: string;
+  beneficiaryName?: string;
+  amount: number;
+  currency: 'IDR';
+  paymentMethod: string;
+  paymentProvider: 'MIDTRANS_SNAP';
+  paymentStatus: RealPaymentStatus;
+  custodyStatus: EscrowCustodyStatus;
+  payoutStatus: PayoutTransactionStatus;
+  midtransTransactionId?: string;
+  midtransTransactionStatus?: string;
+  midtransFraudStatus?: string;
+  snapToken?: string;
+  snapRedirectUrl?: string;
+  custodyReference?: string;
+  custodyHolderName: string;
+  payoutReference?: string;
+  createdAt: string;
+  paidAt?: string;
+  heldAt?: string;
+  releasedAt?: string;
+  updatedAt: string;
+  idempotencyKey: string;
+}
+
+export interface EscrowAccountRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  contractId: string;
+  providerName: string;
+  providerStatus: EscrowProviderIntegrationStatus;
+  custodyStatus: EscrowCustodyStatus;
+  custodyHolderName: string;
+  custodyReference?: string;
+  totalContractValue: number;
+  totalPaidViaGateway: number;
+  confirmedHeldBalance: number;
+  totalReleasedConfirmed: number;
+  pendingApprovalAmount: number;
+  updatedAt: string;
+}
+
+export interface EscrowLedgerEntry {
+  id: string;
+  orderId: string;
+  projectId: string;
+  contractId: string;
+  milestoneId?: string;
+  entryType:
+    | 'PAYMENT_INITIATED'
+    | 'GATEWAY_SETTLED'
+    | 'CUSTODY_HOLD_CONFIRMED'
+    | 'RELEASE_REQUESTED'
+    | 'PAYOUT_CONFIRMED'
+    | 'DISPUTE_HOLD'
+    | 'REFUND_RECORDED';
+  amount: number;
+  currency: 'IDR';
+  paymentStatus: RealPaymentStatus;
+  custodyStatus: EscrowCustodyStatus;
+  payoutStatus: PayoutTransactionStatus;
+  referenceId: string;
+  actorName: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface EscrowReleaseRequestRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  contractId: string;
+  milestoneId: string;
+  milestoneName: string;
+  milestonePercentage: number;
+  amount: number;
+  currency: 'IDR';
+  contractorUserId: string;
+  contractorName: string;
+  beneficiaryBankName: string;
+  beneficiaryAccountNumber: string;
+  beneficiaryAccountHolder: string;
+  progressPercentage: number;
+  verifierApproved: boolean;
+  verifierName?: string;
+  ownerApproved: boolean;
+  ownerName?: string;
+  hasActiveDispute: boolean;
+  custodyStatusAtRequest: EscrowCustodyStatus;
+  status:
+    | 'PENDING_APPROVAL'
+    | 'READY_FOR_CUSTODY_RELEASE'
+    | 'BLOCKED_ESCROW_NOT_CONFIGURED'
+    | 'BLOCKED_DISPUTE'
+    | 'RELEASE_REQUESTED'
+    | 'RELEASE_CONFIRMED'
+    | 'REJECTED';
+  custodyReference?: string;
+  payoutReference?: string;
+  approvedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  reason?: string;
+}
+
+export interface PayoutTransactionRecord {
+  id: string;
+  releaseRequestId: string;
+  projectId: string;
+  projectName: string;
+  contractId: string;
+  milestoneId: string;
+  milestoneName: string;
+  uniqueReference: string;
+  providerName: string;
+  amount: number;
+  adminFee: number;
+  transferFee: number;
+  netAmount: number;
+  currency: 'IDR';
+  beneficiaryUserId: string;
+  beneficiaryBankName: string;
+  beneficiaryAccountNumber: string;
+  beneficiaryAccountHolder: string;
+  status: PayoutTransactionStatus;
+  providerPayoutReference?: string;
+  failureReason?: string;
+  createdAt: string;
+  completedAt?: string;
+  updatedAt: string;
+}
+
+export interface WebhookEventRecord {
+  id: string;
+  provider: 'MIDTRANS' | 'ESCROW_PROVIDER' | 'PAYOUT_PROVIDER';
+  orderId: string;
+  transactionId?: string;
+  transactionStatus: string;
+  grossAmount?: string;
+  signatureValid: boolean;
+  merchantValid: boolean;
+  idempotencyKey: string;
+  processingResult: 'PROCESSED' | 'DUPLICATE_IGNORED' | 'REJECTED';
+  rejectionReason?: string;
+  receivedAt: string;
+}
+
+export interface PaymentAuditLogRecord {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  orderId?: string;
+  projectId?: string;
+  milestoneId?: string;
+  previousStatus?: string;
+  newStatus?: string;
+  details: string;
+}
+
+export interface EscrowProviderConfigRecord {
+  id: string;
+  midtransConfigured: boolean;
+  midtransEnvironment: 'SANDBOX' | 'PRODUCTION';
+  midtransMerchantIdMasked: string;
+  escrowProviderName: string;
+  escrowProviderStatus: EscrowProviderIntegrationStatus;
+  escrowProviderEnabled: boolean;
+  payoutProviderName: string;
+  payoutProviderEnabled: boolean;
+  payoutSandboxMode: boolean;
+  webhookNotificationUrl: string;
+  updatedAt: string;
+}
+
+export interface ServerFinancialLedgerState {
+  payment_transactions: PaymentTransactionRecord[];
+  escrow_accounts: EscrowAccountRecord[];
+  escrow_ledger: EscrowLedgerEntry[];
+  escrow_release_requests: EscrowReleaseRequestRecord[];
+  payout_transactions: PayoutTransactionRecord[];
+  webhook_events: WebhookEventRecord[];
+  payment_audit_logs: PaymentAuditLogRecord[];
+  escrow_provider_config: EscrowProviderConfigRecord;
+}
+
 export interface SystemSettings {
   id: string;
   platformName: string;
@@ -412,4 +645,13 @@ export interface SmartBuildDatabase {
   notifications: AppNotification[];
   activity_logs: ActivityLog[];
   system_settings: SystemSettings;
+  // Optional server-authoritative financial ledger tables (safe migration, backward compatible)
+  payment_transactions?: PaymentTransactionRecord[];
+  escrow_accounts?: EscrowAccountRecord[];
+  escrow_ledger?: EscrowLedgerEntry[];
+  escrow_release_requests?: EscrowReleaseRequestRecord[];
+  payout_transactions?: PayoutTransactionRecord[];
+  webhook_events?: WebhookEventRecord[];
+  payment_audit_logs?: PaymentAuditLogRecord[];
+  escrow_provider_config?: EscrowProviderConfigRecord;
 }
