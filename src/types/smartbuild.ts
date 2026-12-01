@@ -276,8 +276,13 @@ export interface SmartContractConfig {
     | 'SmartBuild Local Simulation Ledger (DEMO)'
     | 'Polygon Amoy Testnet (Adapter Ready)'
     | 'Ethereum Sepolia Testnet (Adapter Ready)'
-    | 'Midtrans Snap + Server Escrow Custody Adapter';
-  deploymentStatus: 'Active (Simulasi Fungsional MVP)' | 'Draft Konfigurasi' | 'Paused';
+    | 'Midtrans Snap + Server Escrow Custody Adapter'
+    | 'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)';
+  deploymentStatus:
+    | 'Active (Simulasi Fungsional MVP)'
+    | 'Active (Pihak Penengah Pengganti Escrow)'
+    | 'Draft Konfigurasi'
+    | 'Paused';
   autoReleaseOnVerification: boolean;
   requireClientCoSign: boolean;
   beneficiaryName?: string;

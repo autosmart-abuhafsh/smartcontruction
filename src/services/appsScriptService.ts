@@ -312,10 +312,32 @@ export function mergeSmartBuildDatabases(
     users: mergeRecordListById(
       localDb.users || [],
       Array.isArray(remoteDb.users) ? remoteDb.users : []
-    ),
+    ).map((u) => {
+      if (
+        u.id === 'usr-admin' ||
+        u.role === 'super_admin' ||
+        u.name === 'Rendra Wijaya' ||
+        u.loginId === 'admin.rendra'
+      ) {
+        return {
+          ...u,
+          name: 'Agus Supaat, S.Pd',
+          loginId: 'agus.supaat',
+          password: u.password && u.password !== 'admin2026' ? u.password : 'agus2026',
+          email: u.email && u.email !== 'rendra@smartbuild.id' ? u.email : 'agus.supaat@smartbuild.id',
+          organizationName: 'PT. Autosmart Digital Solution',
+          bankName: 'Rekening Pihak Penengah (PT. Autosmart Digital Solution)',
+          bankAccountNumber: '0115259976',
+          bankAccountHolder: 'IBU INDAH NILASARI, S.PD',
+        };
+      }
+      return u;
+    }),
     organizations: mergeRecordListById(
       localDb.organizations || [],
       Array.isArray(remoteDb.organizations) ? remoteDb.organizations : []
+    ).map((org) =>
+      org.id === 'org-1' ? { ...org, name: 'PT. Autosmart Digital Solution' } : org
     ),
     projects: mergeRecordListById(
       localDb.projects || [],

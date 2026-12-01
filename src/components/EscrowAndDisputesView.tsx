@@ -232,7 +232,7 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
               triggerReferenceDiagram(
                 'H0_DEPOSIT',
                 'H0',
-                'Pemilik proyek membayar dana melalui Midtrans Snap dan menunggu konfirmasi penahanan Mitra Escrow.'
+                'Citra Ayu Deswina Maharani menyetorkan dana proyek ke Rekening Pihak Penengah PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976) sebagai pengganti metode escrow dana ditahan.'
               )
             }
             className={`text-left p-4 rounded-xl border transition-all space-y-1.5 ${
@@ -242,11 +242,10 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
             }`}
           >
             <div className="font-mono font-bold text-xs text-[#0F172A] dark:text-white">
-              1. H0 — Pembayaran Midtrans &amp; Custody
+              1. H0 — Setoran Pihak Penengah (0115259976)
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Pemilik proyek membayar via Midtrans Snap. Penahanan dana hanya aktif setelah
-              konfirmasi Mitra Escrow.
+              Citra menyetorkan dana proyek ke Rek. <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong> (PT. Autosmart Digital Solution) sebagai pengganti metode escrow.
             </p>
           </button>
 

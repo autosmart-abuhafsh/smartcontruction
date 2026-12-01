@@ -685,9 +685,9 @@ export default function App() {
       durationDays: 180,
       contractDate: project.startDate,
       paymentTerms:
-        'Pembayaran proyek diproses via Midtrans Snap API, penahanan dana mengikuti konfirmasi Mitra Escrow, dan pencairan termin ke rekening profil kontraktor terverifikasi diproses setelah verifikasi 100% dan Release Request disetujui.',
+        'Pengguna Jasa (Citra Ayu Deswina Maharani) menyetorkan dana proyek ke Rekening Pihak Penengah PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976) sebagai pengganti metode escrow dana ditahan (karena Xendit & Midtrans belum aktif), dan pencairan termin ke rekening profil kontraktor terverifikasi diproses setelah verifikasi 100% dan Release Request disetujui.',
       rightsAndObligations:
-        'Pengguna Jasa menyetorkan pembayaran sesuai kontrak melalui payment gateway resmi dan Penyedia Jasa melaksanakan pekerjaan konstruksi sesuai tahapan serta mengunggah bukti digital.',
+        'Pengguna Jasa menyetorkan pembayaran sesuai kontrak ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) dan Penyedia Jasa melaksanakan pekerjaan konstruksi sesuai tahapan serta mengunggah bukti digital.',
       cancellationClause: 'Pembatalan kontrak mengacu pada klausul penyelesaian sengketa konstruksi.',
       disputeResolution: 'Musyawarah mufakat dan mediasi berbasis bukti digital terverifikasi.',
       status: 'Aktif',
@@ -806,9 +806,9 @@ export default function App() {
       projectId: project.id,
       projectName: project.name,
       contractId,
-      contractAddress: `ESCROW-ACCOUNT-${project.code}`,
-      networkName: 'Midtrans Snap + Server Escrow Custody Adapter',
-      deploymentStatus: 'Active (Simulasi Fungsional MVP)',
+      contractAddress: `AUTOSMART-0115259976-${project.code}`,
+      networkName: 'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)',
+      deploymentStatus: 'Active (Pihak Penengah Pengganti Escrow)',
       autoReleaseOnVerification: false,
       requireClientCoSign: true,
       beneficiaryName: contractorProfile?.bankAccountHolder || project.contractorName,
@@ -826,7 +826,7 @@ export default function App() {
           event: `ContractRegistered(${contractNumber},Nilai=${project.contractValue})`,
           txHash: '',
           status: 'PENDING_RULE_CHECK',
-          details: `Kontrak proyek "${project.name}" terdaftar. Menunggu pembayaran resmi Midtrans Snap dan konfirmasi Mitra Escrow.`,
+          details: `Kontrak proyek "${project.name}" terdaftar. Menunggu setoran dana proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
         },
       ],
     };

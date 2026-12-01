@@ -117,9 +117,8 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
             Manajemen Pembayaran Termin &amp; Smart Contract Escrow
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Pembayaran proyek diproses melalui Midtrans Snap API (server-side), penahanan dana
-            mengikuti konfirmasi Mitra Escrow, dan pencairan termin diproses melalui Release Request
-            dan Payout Provider yang dikonfigurasi.
+            Karena metode Xendit &amp; Midtrans belum aktif langsung, setoran dana ditahan (Escrow)
+            dialihkan ke <strong>Pihak Penengah: PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976)</strong> sebagai patokan resmi penahanan &amp; pencairan termin.
           </p>
         </div>
 
@@ -131,7 +130,7 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
               className="px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>Buka Midtrans &amp; Escrow Real</span>
+              <span>Setor ke Rek. 0115259976 (Pihak Penengah)</span>
             </button>
           )}
           <div className="grid grid-cols-1 sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0 w-full sm:w-auto">
@@ -163,22 +162,23 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
         </div>
       </div>
 
-      {/* Ringkasan Gateway Pembayaran Midtrans & Mitra Escrow */}
+      {/* Ringkasan Rekening Pihak Penengah Pengganti Escrow */}
       <div className="bg-gradient-to-r from-[#071D49] to-[#0E2963] text-white rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-            Integrasi Pembayaran Midtrans Snap &amp; Escrow Custody Adapter
+          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+            Patokan Pihak Penengah (Pengganti Metode Escrow Dana Ditahan)
           </div>
           <div className="text-sm sm:text-base font-bold">
-            Total Pembayaran Tercatat Lokal:{' '}
-            <span className="font-mono text-emerald-300">
-              {formatRupiah(totalEscrowSummary.totalDeposited)}
-            </span>
+            PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd ·{' '}
+            <span className="font-mono text-amber-300">No. Rek: 0115259976</span>
           </div>
           <div className="text-xs text-blue-100">
-            Status Pembayaran Midtrans, Status Penahanan Dana (Custody), dan Status Pencairan
-            (Payout) diverifikasi secara terpisah oleh backend pada menu{' '}
-            <strong>Escrow Smart Contract</strong>.
+            Total Setoran Tercatat:{' '}
+            <span className="font-mono font-bold text-emerald-300">
+              {formatRupiah(totalEscrowSummary.totalDeposited)}
+            </span>{' '}
+            · Citra Ayu Deswina Maharani menyetorkan dana proyek ke rekening pihak penengah{' '}
+            <strong className="text-white">0115259976 (A.N. Ibu Indah Nilasari, S.Pd)</strong> untuk ditahan dan dicairkan sesuai verifikasi tahapan.
           </div>
         </div>
         {onOpenEscrowMenu && (
@@ -188,7 +188,7 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
             className="px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-2 shrink-0 cursor-pointer"
           >
             <Wallet className="w-4 h-4" />
-            <span>Bayar via Midtrans / Ajukan Release</span>
+            <span>Setor ke Rek. 0115259976 / Ajukan Release</span>
           </button>
         )}
       </div>

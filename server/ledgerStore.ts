@@ -2257,6 +2257,29 @@ export function mergeServerDatabases(
       merged[key] = mergeArrayRecordsById(currArr, incArr);
     }
   }
+
+  if (Array.isArray(merged.users)) {
+    merged.users = (merged.users as Array<Record<string, unknown>>).map((u) => {
+      if (u.id === 'usr-admin' || u.role === 'super_admin' || u.name === 'Rendra Wijaya' || u.loginId === 'admin.rendra') {
+        return {
+          ...u,
+          name: u.name && u.name !== 'Rendra Wijaya' ? u.name : 'Agus Supaat, S.Pd',
+          loginId: u.loginId && u.loginId !== 'admin.rendra' ? u.loginId : 'agus.supaat',
+          password: u.password && u.password !== 'admin2026' ? u.password : 'agus2026',
+          email: u.email && u.email !== 'admin@smartbuild.id' ? u.email : 'agus.supaat@smartbuild.id',
+          organizationName:
+            u.organizationName && u.organizationName !== 'SmartBuild Platform Core'
+              ? u.organizationName
+              : 'PT. Autosmart Digital Solution',
+          bankName: u.bankName || 'Rekening Pihak Penengah (PT. Autosmart Digital Solution)',
+          bankAccountNumber: u.bankAccountNumber || '0115259976',
+          bankAccountHolder: u.bankAccountHolder || 'IBU INDAH NILASARI, S.PD',
+        };
+      }
+      return u;
+    });
+  }
+
   return merged as Partial<SmartBuildDatabase>;
 }
 

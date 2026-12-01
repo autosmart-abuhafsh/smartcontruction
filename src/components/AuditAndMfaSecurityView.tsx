@@ -332,7 +332,7 @@ export const AuditTrailProtectedView: React.FC<{
               <option value="CONTRACTOR">CONTRACTOR (Muhajirin Kasim)</option>
               <option value="PROJECT_SUPERVISOR">PROJECT_SUPERVISOR (Ir. Dian Permatasari, MT)</option>
               <option value="ADMIN_VERIFIER">ADMIN_VERIFIER (Verifikasi Administratif)</option>
-              <option value="SUPER_ADMIN">SUPER_ADMIN (Rendra Wijaya)</option>
+              <option value="SUPER_ADMIN">SUPER_ADMIN (Agus Supaat, S.Pd)</option>
             </select>
           </div>
         </div>
@@ -457,7 +457,7 @@ export const AuditTrailProtectedView: React.FC<{
  * - Pengguna Jasa / Pemilik Proyek: Citra Ayu Deswina Maharani
  * - Penyedia Jasa / Kontraktor: Muhajirin Kasim
  * - Pengawas / Verifikator: Ir. Dian Permatasari, MT
- * - Super Admin: Rendra Wijaya
+ * - Super Admin: Agus Supaat, S.Pd
  * ========================================================================== */
 
 interface MfaChallengeRecord {
@@ -537,8 +537,8 @@ const INITIAL_ROLE_PIN_CREDENTIALS: RolePinCredential[] = [
     role: 'super_admin',
     roleTitle: 'Super Admin / Administrator Sistem',
     prdRoleCode: 'SUPER_ADMIN',
-    userName: 'Rendra Wijaya',
-    organization: 'SmartBuild Platform Core',
+    userName: 'Agus Supaat, S.Pd',
+    organization: 'PT. Autosmart Digital Solution (Rekening Penengah: 0115259976 A.N. Ibu Indah Nilasari, S.Pd)',
     pinCode: '992026',
     otpDemoCode: '804129',
     mfaEnabled: true,

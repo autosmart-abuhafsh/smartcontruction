@@ -225,9 +225,10 @@ class XenditTestModeEscrowAdapter implements EscrowCustodyProviderAdapter {
       providerName: 'XENDIT_TEST_MODE_ESCROW',
       providerStatus: 'SANDBOX_CONNECTED',
       enabled: true,
-      custodyHolderLabel: 'Saldo Penampungan Xendit (Mode Tes — Simulasi Real API)',
+      custodyHolderLabel:
+        'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)',
       notice:
-        'MODE TES XENDIT AKTIF: Dana dari Invoice Xendit Mode Tes ditampung di Saldo Xendit Test Mode dan hanya bisa dicairkan ke rekening kontraktor via Xendit Payouts v2 setelah syarat 100%, verifikator, persetujuan pemilik, dan bebas sengketa terpenuhi.',
+        'PATOKAN PIHAK PENENGAH ESCROW AKTIF: Dana proyek dari Citra Ayu Deswina Maharani disetorkan & ditahan pada rekening Pihak Penengah PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976) sebagai pengganti metode Xendit & Midtrans, dan dicairkan ke rekening kontraktor setelah syarat 100%, verifikator, persetujuan pemilik, dan bebas sengketa terpenuhi.',
     };
   }
 
@@ -235,11 +236,11 @@ class XenditTestModeEscrowAdapter implements EscrowCustodyProviderAdapter {
     return {
       confirmed: true,
       custodyStatus: 'HELD_CONFIRMED',
-      custodyReference: `XND-HOLD-${input.orderId}`,
+      custodyReference: `AUTOSMART-0115259976-${input.orderId}`,
       custodyHolderName: this.getInfo().custodyHolderLabel,
       heldAt: new Date().toISOString(),
       reason:
-        'Pembayaran terkonfirmasi oleh Xendit Mode Tes; dana ditahan di Saldo Penampungan Xendit Mode Tes sampai syarat milestone terpenuhi.',
+        'Setoran dana terkonfirmasi masuk & ditahan (HELD_CONFIRMED) di rekening Pihak Penengah PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976) sampai syarat milestone terpenuhi.',
     };
   }
 
@@ -255,8 +256,8 @@ class XenditTestModeEscrowAdapter implements EscrowCustodyProviderAdapter {
     return {
       approvedByProvider: true,
       custodyStatus: 'RELEASE_REQUESTED',
-      providerReleaseRef: `XND-REL-${input.releaseRequestId}`,
-      reason: `Instruksi pencairan Xendit Mode Tes disetujui untuk ${input.beneficiaryBankName} ${input.beneficiaryAccountNumber}. Siap dieksekusi via Xendit Payouts v2.`,
+      providerReleaseRef: `AUTOSMART-REL-${input.releaseRequestId}`,
+      reason: `Instruksi pencairan dari rekening Pihak Penengah PT. Autosmart Digital Solution (A.N. Ibu Indah Nilasari, S.Pd — 0115259976) disetujui untuk ${input.beneficiaryBankName} ${input.beneficiaryAccountNumber} a.n. ${input.beneficiaryAccountHolder}.`,
     };
   }
 }

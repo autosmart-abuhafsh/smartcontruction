@@ -131,7 +131,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     {
       label: 'Total Pembayaran Tercatat',
       value: formatRupiah(totalEscrowDeposited),
-      sub: 'Kelola pembayaran real via Xendit Mode Tes / Midtrans di menu Escrow',
+      sub: 'Penengah: Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
       icon: Wallet,
       accent: 'text-[#059669] dark:text-emerald-400',
     },
@@ -193,8 +193,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Ringkasan Eksekutif Konstruksi &amp; Pencairan Smart Contract Escrow
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Input data proyek &amp; kontrak secara manual, setorkan dana metode Escrow (Akun Citra),
-            dan upload bukti data dari HP/Komputer yang langsung tersimpan otomatis ke Database Cloud SmartBuild.
+            Input data proyek &amp; kontrak secara manual, setorkan dana proyek Citra ke{' '}
+            <strong>Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)</strong>{' '}
+            sebagai pengganti metode escrow dana ditahan, dan upload bukti data dari HP/Komputer.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
@@ -212,7 +213,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="px-3.5 py-2 text-xs font-bold bg-[#059669] hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Wallet className="w-3.5 h-3.5 shrink-0" />
-            <span>Bayar Dana Proyek (Xendit / Midtrans)</span>
+            <span>Setor ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)</span>
           </button>
           <button
             type="button"
@@ -240,13 +241,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
             <div className="text-blue-200 text-[11px] font-medium">
-              2. Pemilik Proyek (Pembayar)
+              2. Setoran Citra → Pihak Penengah (Pengganti Escrow)
             </div>
             <div className="font-bold text-sm text-white mt-0.5">
-              {primaryProject?.clientName || 'Citra Ayu Deswina Maharani'}
+              A.N. Ibu Indah Nilasari, S.Pd · <span className="font-mono text-amber-300">0115259976</span>
             </div>
             <div className="text-[11px] text-emerald-300 font-semibold mt-1">
-              Pembayaran Gateway: Xendit Mode Tes / Midtrans
+              PT. Autosmart Digital Solution (Penyetor: {primaryProject?.clientName || 'Citra Ayu Deswina Maharani'})
             </div>
           </div>
 

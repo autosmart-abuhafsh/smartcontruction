@@ -446,7 +446,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
       });
       setActionBanner({
         type: 'success',
-        text: `Invoice Xendit ${res.orderId} berhasil dibuat. Klik tombol "Simulasikan Pembayaran Lunas (Mode Tes)" untuk langsung mengonfirmasi pembayaran dan penahanan dana (HELD_CONFIRMED) secara otomatis.`,
+        text: `Instruksi Setoran ${res.orderId} ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) berhasil dibuat. Klik tombol "Konfirmasi Setoran Lunas ke Rek. 0115259976" untuk langsung menahan dana (HELD_CONFIRMED).`,
       });
       onSyncBackendPaymentEvent?.({
         eventType: 'INVOICE_CREATED',
@@ -457,9 +457,9 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         milestoneId: ms?.id,
         milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Kontrak Penuh (100%)',
         amount: finalAmount,
-        paymentMethod: 'XENDIT_INVOICE (Mode Tes)',
+        paymentMethod: 'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
         actorName: currentUser.name,
-        summary: `Membuat Invoice Xendit Mode Tes ${res.orderId} (${res.invoiceId}) senilai ${formatRupiah(finalAmount)} untuk proyek ${activeProject.name}.`,
+        summary: `Membuat Instruksi Setoran Dana ${res.orderId} senilai ${formatRupiah(finalAmount)} ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) untuk proyek ${activeProject.name}.`,
       });
       await refreshServerData();
     } finally {
@@ -467,7 +467,10 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     }
   };
 
-  const handleSimulateXenditPaid = async (orderId: string, channel = 'MANDIRI_VA') => {
+  const handleSimulateXenditPaid = async (
+    orderId: string,
+    channel = 'REK_0115259976_INDAH_NILASARI'
+  ) => {
     setSimulatingOrderId(orderId);
     setActionBanner(null);
     try {
@@ -482,7 +485,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           : undefined;
         setActionBanner({
           type: 'success',
-          text: `Pembayaran Xendit Mode Tes untuk ${tx.orderId} (${formatRupiah(tx.amount)}) berhasil dikonfirmasi LUNAS (${tx.paymentStatus}) dan dana ditahan (${tx.custodyStatus}) di Saldo Penampungan Xendit!`,
+          text: `Setoran dana untuk ${tx.orderId} (${formatRupiah(tx.amount)}) berhasil dikonfirmasi LUNAS (${tx.paymentStatus}) dan dana ditahan (${tx.custodyStatus}) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
         });
         onSyncBackendPaymentEvent?.({
           eventType: 'PAYMENT_CONFIRMED',
@@ -493,9 +496,10 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           milestoneId: tx.milestoneId,
           milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Escrow Kontrak (100%)',
           amount: tx.amount,
-          paymentMethod: `Xendit Mode Tes (${channel})`,
+          paymentMethod:
+            'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
           actorName: currentUser.name,
-          summary: `Pembayaran Xendit Mode Tes ${tx.orderId} senilai ${formatRupiah(tx.amount)} terkonfirmasi LUNAS (PAID) & Dana Ditahan (HELD_CONFIRMED) di Saldo Penampungan Xendit.`,
+          summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(tx.amount)} oleh Citra Ayu Deswina Maharani terkonfirmasi LUNAS (PAID) & Dana Ditahan (HELD_CONFIRMED) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
         });
         if (createdXenditOrder?.orderId === orderId) {
           setShowPayModal(false);
@@ -504,12 +508,85 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
       } else {
         setActionBanner({
           type: 'error',
-          text: res.error || `Gagal mensimulasikan pembayaran untuk ${orderId}.`,
+          text: res.error || `Gagal mengonfirmasi setoran untuk ${orderId}.`,
         });
       }
       await refreshServerData();
     } finally {
       setSimulatingOrderId(null);
+    }
+  };
+
+  const handleInstantIntermediaryDeposit = async () => {
+    if (!activeContract || !activeProject) {
+      setActionBanner({
+        type: 'warning',
+        text: 'Belum ada kontrak proyek aktif. Silakan buat proyek & kontrak terlebih dahulu di menu Proyek Saya / Kontrak Digital.',
+      });
+      return;
+    }
+
+    setIsCreatingOrder(true);
+    setActionBanner(null);
+    const ms =
+      selectedMilestoneId !== 'FULL_CONTRACT'
+        ? contractMilestones.find((m) => m.id === selectedMilestoneId)
+        : undefined;
+
+    try {
+      const createRes = await createXenditInvoiceApi(currentUser, {
+        projectId: activeProject.id,
+        projectName: activeProject.name,
+        contractId: activeContract.id,
+        contractNumber: activeContract.contractNumber,
+        contractTotalValue: activeContract.totalValue,
+        milestoneId: ms?.id,
+        milestonePercentage: ms?.weightPercentage,
+        requestedAmount: calculatedBillAmount,
+        beneficiaryUserId: contractorUser?.id,
+        beneficiaryName: contractorUser?.name,
+      });
+
+      if (!createRes.ok || !createRes.orderId) {
+        setActionBanner({
+          type: 'error',
+          text: createRes.error || 'Gagal mencatat instruksi setoran ke rekening pihak penengah.',
+        });
+        await refreshServerData();
+        return;
+      }
+
+      const simRes = await simulateXenditPaymentApi(currentUser, {
+        orderId: createRes.orderId,
+        paymentChannel: 'REK_0115259976_INDAH_NILASARI',
+      });
+
+      if (simRes.ok && simRes.transaction) {
+        const tx = simRes.transaction;
+        setActionBanner({
+          type: 'success',
+          text: `Setoran Citra Ayu Deswina Maharani (${tx.orderId} · ${formatRupiah(tx.amount)}) berhasil disetorkan & dikonfirmasi LUNAS (PAID) serta DITAHAN (HELD_CONFIRMED) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
+        });
+        onSyncBackendPaymentEvent?.({
+          eventType: 'PAYMENT_CONFIRMED',
+          orderId: tx.orderId,
+          projectId: tx.projectId,
+          projectName: tx.projectName,
+          contractId: tx.contractId,
+          milestoneId: tx.milestoneId,
+          milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Escrow Kontrak (100%)',
+          amount: tx.amount,
+          paymentMethod:
+            'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
+          actorName: currentUser.name,
+          summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(tx.amount)} oleh Citra Ayu Deswina Maharani telah disetorkan & ditahan (HELD_CONFIRMED) pada Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
+        });
+        setShowPayModal(false);
+        setCreatedXenditOrder(null);
+      }
+      await refreshServerData();
+    } finally {
+      setIsCreatingOrder(false);
     }
   };
 
@@ -810,54 +887,31 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
 
   return (
     <div className="space-y-5">
-      {/* Top Banner: Xendit Mode Tes & Midtrans Payment + Honest Escrow Custody Status */}
+      {/* Top Banner: Patokan Pihak Penengah PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976) */}
       <div className="bg-gradient-to-r from-[#071D49] via-[#0B2B68] to-[#0E3A5D] text-white rounded-xl p-5 border border-blue-500/30 shadow-md space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold ${
-                  runtimeConfig?.xendit?.configured
-                    ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
-                    : 'bg-sky-500/25 border border-sky-300/40 text-sky-100'
-                }`}
-              >
-                XENDIT ({runtimeConfig?.xendit?.configured
-                  ? runtimeConfig.xendit.isTestMode
-                    ? 'MODE TES AKTIF'
-                    : 'LIVE MODE'
-                  : 'SIAP AKTIVASI MODE TES'})
+              <span className="px-2.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono font-bold">
+                PIHAK PENENGAH: PT. AUTOSMART DIGITAL SOLUTION
+              </span>
+              <span className="px-2.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[11px] font-mono font-bold">
+                REK. PENAMPUNG: 0115259976 A.N. IBU INDAH NILASARI, S.Pd
               </span>
               <span className="px-2.5 py-0.5 rounded bg-blue-400/20 border border-blue-300/40 text-blue-100 text-[11px] font-mono font-bold">
-                MIDTRANS ({runtimeConfig?.midtrans.environment || 'SANDBOX'})
-              </span>
-              <span
-                className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold ${
-                  runtimeConfig?.escrow.enabled
-                    ? 'bg-emerald-500/25 border border-emerald-400/40 text-emerald-200'
-                    : 'bg-amber-500/25 border border-amber-400/50 text-amber-200'
-                }`}
-              >
-                {runtimeConfig?.escrow.providerStatus || 'ESCROW_PROVIDER_NOT_CONFIGURED'}
-              </span>
-              <span
-                className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold ${
-                  runtimeConfig?.payout.enabled
-                    ? 'bg-emerald-500/25 border border-emerald-400/40 text-emerald-200'
-                    : 'bg-slate-500/30 border border-slate-400/40 text-slate-200'
-                }`}
-              >
-                PAYOUT: {runtimeConfig?.payout.enabled ? runtimeConfig.payout.provider : 'NONAKTIF'}
+                PENGGANTI METODE ESCROW (XENDIT &amp; MIDTRANS DIALIHKAN)
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-bold">
-              Sistem Escrow Smart Contract: Xendit Mode Tes (Invoice + Saldo + Payout) &amp; Midtrans Snap
+              Patokan Dana Ditahan (Pengganti Metode Escrow): PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)
             </h2>
             <p className="text-xs text-blue-100 leading-relaxed max-w-3xl">
-              Pemilik proyek menyetor dana melalui <strong>Xendit Mode Tes</strong> (atau Midtrans Snap),
-              dana ditahan pada <strong>Saldo Penampungan Xendit</strong> selama pelaksanaan &amp;
-              verifikasi bukti digital (H0–H185), dan dicairkan (<strong>Bukan Dana Retensi</strong>)
-              langsung ke rekening kontraktor melalui <strong>Xendit Payouts v2</strong> setelah syarat terpenuhi.
+              Karena metode Xendit dan Midtrans dialihkan, penyetoran dana proyek oleh{' '}
+              <strong>Citra Ayu Deswina Maharani</strong> disetorkan ke rekening{' '}
+              <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong> berdasarkan perusahaannya{' '}
+              <strong>PT. Autosmart Digital Solution</strong> sebagai <strong>Pihak Penengah</strong>{' '}
+              yang menggantikan metode escrow dana ditahan, kemudian dicairkan ke rekening kontraktor
+              setelah syarat pekerjaan 100% terverifikasi.
             </p>
           </div>
 
@@ -881,61 +935,61 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               className="px-4 py-2.5 rounded-lg bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-2 shadow-md cursor-pointer"
             >
               <CreditCard className="w-4 h-4" />
-              <span>Bayar Dana Proyek (Xendit / Midtrans)</span>
+              <span>Setor Dana ke Rek. Ibu Indah Nilasari, S.Pd (0115259976)</span>
             </button>
           </div>
         </div>
 
-        {/* Live Xendit Mode Tes Cash Balance Card when configured */}
-        {runtimeConfig?.xendit?.configured && (
-          <div className="p-3.5 rounded-lg bg-emerald-950/55 border border-emerald-400/40 text-emerald-100 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <Landmark className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold text-emerald-200">
-                  Saldo Penampungan Xendit ({runtimeConfig.xendit.isTestMode ? 'Mode Tes — Real API' : 'Live Mode'})
-                </div>
-                <div className="text-sm sm:text-base font-extrabold font-mono text-white mt-0.5">
+        {/* Patokan Rekening Pihak Penengah & Saldo Penampungan Card */}
+        <div className="p-3.5 rounded-lg bg-emerald-950/60 border border-emerald-400/45 text-emerald-100 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Landmark className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-emerald-200">
+                Rekening Pihak Penengah (Pengganti Metode Escrow): PT. Autosmart Digital Solution
+              </div>
+              <div className="text-sm sm:text-base font-extrabold font-mono text-white mt-0.5">
+                No. Rekening: 0115259976 · A.N. Ibu Indah Nilasari, S.Pd
+              </div>
+              <div className="text-[11px] text-emerald-200/95 mt-0.5">
+                Penyetor: <strong>Citra Ayu Deswina Maharani</strong> · Saldo Penampungan Tercatat:{' '}
+                <strong className="font-mono text-white">
                   {xenditBalance?.ok
                     ? formatRupiah(xenditBalance.balance)
-                    : isLoadingBalance
-                      ? 'Memuat saldo Xendit...'
-                      : xenditBalance?.error || 'Saldo belum tersedia'}
-                </div>
-                <div className="text-[11px] text-emerald-200/90 mt-0.5">
-                  Custody: {runtimeConfig.escrow.custodyHolderLabel} · Payout: {runtimeConfig.payout.provider}
-                </div>
+                    : formatRupiah(totalConfirmedHeld)}
+                </strong>{' '}
+                · Penerima Termin: <strong>{contractorUser?.name || 'Muhajirin Kasim'} ({contractorUser?.bankName || 'Bank Mandiri'} {contractorUser?.bankAccountNumber || '1480025086508'})</strong>
               </div>
             </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            <button
+              type="button"
+              onClick={() => {
+                if (navigator.clipboard) {
+                  void navigator.clipboard.writeText('0115259976');
+                  setActionBanner({
+                    type: 'success',
+                    text: 'Nomor Rekening Pihak Penengah 0115259976 (A.N. Ibu Indah Nilasari, S.Pd — PT. Autosmart Digital Solution) berhasil disalin!',
+                  });
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/30 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Salin Rek. 0115259976</span>
+            </button>
             <button
               type="button"
               onClick={() => void refreshXenditBalance()}
               disabled={isLoadingBalance}
-              className="px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/40 text-white text-[11px] font-bold flex items-center gap-1.5 self-start sm:self-center cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/40 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingBalance ? 'animate-spin' : ''}`} />
-              <span>Segarkan Saldo Xendit</span>
+              <span>Segarkan Saldo</span>
             </button>
           </div>
-        )}
-
-        {/* Honest Setup Notice when Xendit Mode Tes / Escrow is not yet configured */}
-        {(!runtimeConfig || !runtimeConfig.escrow.enabled) && (
-          <div className="p-3.5 rounded-lg bg-amber-950/60 border border-amber-400/50 text-amber-100 text-xs flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="font-bold text-amber-200">
-                Aktivasi Xendit Mode Tes (Simulasi Real Invoice + Saldo Penampungan + Payout Bank Mandiri)
-              </div>
-              <p className="leading-relaxed">
-                Untuk mengaktifkan simulasi lengkap <strong>Setor Dana → Dana Ditahan → Cair ke Rekening Kontraktor</strong> hari ini,
-                buat <strong>Secret Key Mode Tes</strong> (<code className="font-mono">xnd_development_...</code>) di Xendit Dashboard
-                (<em>Settings → Developers → API Keys</em> dengan izin <strong>Money-in: Write</strong> &amp; <strong>Money-out: Write</strong>),
-                lalu simpan sebagai <code className="font-mono font-bold">XENDIT_SECRET_KEY</code> pada konfigurasi Server Environment.
-              </p>
-            </div>
-          </div>
-        )}
+        </div>
       </div>
 
       {/* Action Feedback Banner */}
@@ -1627,24 +1681,22 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         </div>
       )}
 
-      {/* Modal: Bayar Dana Proyek via Xendit Mode Tes atau Midtrans Snap */}
+      {/* Modal: Setor Dana Proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd */}
       {showPayModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Bayar Dana Proyek via Xendit atau Midtrans"
+            aria-label="Setor Dana Proyek ke Rekening Pihak Penengah Ibu Indah Nilasari, S.Pd"
             className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-6 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                  {selectedGateway === 'XENDIT'
-                    ? `XENDIT CHECKOUT (${runtimeConfig?.xendit?.isTestMode === false ? 'LIVE MODE' : 'MODE TES'})`
-                    : `MIDTRANS SNAP (${runtimeConfig?.midtrans.environment || 'SANDBOX'})`}
+                  PATOKAN PIHAK PENENGAH: PT. AUTOSMART DIGITAL SOLUTION
                 </span>
                 <h3 className="text-base sm:text-lg font-bold text-[#071D49] dark:text-white">
-                  Bayar Dana Proyek ke Smart Contract Escrow
+                  Setor Dana Proyek ke Rekening Ibu Indah Nilasari, S.Pd (0115259976)
                 </h3>
               </div>
               <button
@@ -1660,49 +1712,35 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               </button>
             </div>
 
-            {/* Gateway Switcher */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedGateway('XENDIT');
-                  setGatewayManuallyChosen(true);
-                  setCreatedXenditOrder(null);
-                }}
-                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                  selectedGateway === 'XENDIT'
-                    ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/50 text-slate-900 dark:text-white'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-extrabold">Xendit Mode Tes</span>
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold">
-                    DISARANKAN
-                  </span>
+            {/* Patokan Rekening Pihak Penengah Box */}
+            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border-2 border-emerald-500/80 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-extrabold text-emerald-900 dark:text-emerald-200">
+                  REKENING TUJUAN SETORAN (PENGGANTI METODE ESCROW)
+                </span>
+                <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                  PATOKAN RESMI
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-slate-800 dark:text-slate-100">
+                <div>
+                  Pihak Penengah: <strong>PT. Autosmart Digital Solution</strong>
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Invoice + Saldo Penampungan + Payout Bank Mandiri
+                <div>
+                  Atas Nama: <strong>Ibu Indah Nilasari, S.Pd</strong>
                 </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedGateway('MIDTRANS');
-                  setGatewayManuallyChosen(true);
-                  setCreatedXenditOrder(null);
-                }}
-                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                  selectedGateway === 'MIDTRANS'
-                    ? 'border-[#1264F4] bg-blue-50/80 dark:bg-blue-950/50 text-slate-900 dark:text-white'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                <div className="text-xs font-extrabold">Midtrans Snap (Sandbox)</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  QRIS &amp; Virtual Account via Midtrans Snap Pop-up
+                <div>
+                  No. Rekening: <strong className="font-mono text-sm text-emerald-700 dark:text-emerald-300">0115259976</strong>
                 </div>
-              </button>
+                <div>
+                  Penyetor: <strong>Citra Ayu Deswina Maharani</strong>
+                </div>
+              </div>
+              <p className="text-[11px] text-emerald-800 dark:text-emerald-300 pt-1 leading-relaxed">
+                Karena metode Xendit dan Midtrans belum bisa digunakan langsung, seluruh setoran dana
+                ditahan (Escrow) dialihkan ke rekening <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong>{' '}
+                (<strong>PT. Autosmart Digital Solution</strong>) sebagai Pihak Penengah resmi.
+              </p>
             </div>
 
             {db.contracts.length === 0 ? (
@@ -1730,15 +1768,15 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 space-y-3 text-xs">
                 <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200 font-extrabold text-sm">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Invoice Xendit Mode Tes Siap Dibayar</span>
+                  <span>Instruksi Setoran ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd) Siap Dikonfirmasi</span>
                 </div>
                 <div className="space-y-1 text-slate-700 dark:text-slate-200">
                   <div>
                     Order ID: <strong className="font-mono">{createdXenditOrder.orderId}</strong>
                   </div>
                   <div>
-                    Xendit Invoice ID:{' '}
-                    <strong className="font-mono">{createdXenditOrder.invoiceId}</strong>
+                    Rekening Pihak Penengah:{' '}
+                    <strong className="font-mono">0115259976 — A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)</strong>
                   </div>
                   <div>
                     Proyek: <strong>{createdXenditOrder.projectName}</strong> · Nominal:{' '}
@@ -1746,67 +1784,39 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                   </div>
                 </div>
                 <p className="text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">
-                  1. Klik <strong>Simulasikan Pembayaran Lunas (Mode Tes)</strong> di bawah untuk langsung mengonfirmasi pembayaran VA Mandiri/QRIS di backend &amp; menahan dana di Saldo Penampungan Xendit (<strong>HELD_CONFIRMED</strong>).<br />
-                  2. Atau buka halaman Xendit Checkout eksternal lalu klik <strong>Cek Status Xendit Sekarang</strong>.
+                  Klik tombol <strong>Konfirmasi Setoran Lunas ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)</strong> di bawah untuk langsung mencatat dana masuk &amp; ditahan (<strong>HELD_CONFIRMED</strong>) oleh Pihak Penengah <strong>PT. Autosmart Digital Solution</strong>.
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     disabled={simulatingOrderId === createdXenditOrder.orderId}
                     onClick={() =>
-                      void handleSimulateXenditPaid(createdXenditOrder.orderId, 'MANDIRI_VA')
+                      void handleSimulateXenditPaid(
+                        createdXenditOrder.orderId,
+                        'REK_0115259976_INDAH_NILASARI'
+                      )
                     }
                     className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
                       {simulatingOrderId === createdXenditOrder.orderId
-                        ? 'Mengonfirmasi Lunas...'
-                        : 'Simulasikan Pembayaran Lunas (Mode Tes)'}
+                        ? 'Mengonfirmasi Setoran...'
+                        : 'Konfirmasi Setoran Lunas ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)'}
                     </span>
                   </button>
-                  {safeHttpsUrl(createdXenditOrder.invoiceUrl) && (
-                    <a
-                      href={createdXenditOrder.invoiceUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3.5 py-2 rounded-lg border border-emerald-600 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/60 font-bold inline-flex items-center gap-1.5"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Buka Halaman Checkout Xendit</span>
-                    </a>
-                  )}
                   <button
                     type="button"
                     onClick={() => {
                       if (navigator.clipboard) {
-                        void navigator.clipboard.writeText(createdXenditOrder.invoiceUrl);
+                        void navigator.clipboard.writeText('0115259976');
                         setCopiedXenditUrl(true);
                       }
                     }}
                     className="px-3 py-2 rounded-lg border border-emerald-400 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    <span>{copiedXenditUrl ? 'Link Tersalin' : 'Salin Link'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={checkingOrderId === createdXenditOrder.orderId}
-                    onClick={() =>
-                      void handleCheckOrderStatus(createdXenditOrder.orderId, 'XENDIT_INVOICE')
-                    }
-                    className="px-3.5 py-2 rounded-lg bg-[#071D49] hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        checkingOrderId === createdXenditOrder.orderId ? 'animate-spin' : ''
-                      }`}
-                    />
-                    <span>
-                      {checkingOrderId === createdXenditOrder.orderId
-                        ? 'Memeriksa...'
-                        : 'Cek Status Xendit Sekarang'}
-                    </span>
+                    <span>{copiedXenditUrl ? 'No. Rek Tersalin' : 'Salin No. Rek 0115259976'}</span>
                   </button>
                 </div>
               </div>
@@ -1841,7 +1851,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                     htmlFor="midtrans-milestone-select"
                     className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
-                    2. Cakupan Tagihan (Dihitung Otomatis dari Kontrak Server)
+                    2. Cakupan Setoran Dana (Dihitung Otomatis dari Kontrak Server)
                   </label>
                   <select
                     id="midtrans-milestone-select"
@@ -1864,63 +1874,19 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                   <div>
                     <div className="text-[11px] text-slate-500">
-                      Nominal Tagihan Tervalidasi Server
+                      Nominal Setoran ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)
                     </div>
                     <div className="text-lg font-extrabold font-mono text-[#071D49] dark:text-white">
                       {formatRupiah(calculatedBillAmount)}
                     </div>
                   </div>
                   <div className="text-right text-[11px] text-slate-500">
-                    <div>Pembayar: {currentUser.name}</div>
-                    <div>Mata Uang: IDR</div>
+                    <div>Penyetor: Citra Ayu Deswina Maharani</div>
+                    <div>Pihak Penengah: PT. Autosmart Digital Solution</div>
                   </div>
                 </div>
 
-                {selectedGateway === 'MIDTRANS' ? (
-                  <div>
-                    <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                      3. Kanal Pembayaran Midtrans yang Diaktifkan
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {CHANNEL_OPTIONS.map((ch) => (
-                        <label
-                          key={ch.id}
-                          className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedChannels.includes(ch.id)}
-                            onChange={() => toggleChannel(ch.id)}
-                          />
-                          <span className="font-medium text-slate-800 dark:text-slate-200">
-                            {ch.label}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed space-y-1">
-                    <div className="font-bold">Kanal Pembayaran Xendit Checkout (Otomatis)</div>
-                    <p>
-                      Halaman Xendit Mode Tes menyediakan Virtual Account (Mandiri, BCA, BNI, BRI, BSI),
-                      QRIS, dan E-Wallet lengkap dengan tombol <strong>Simulate Payment</strong> agar dana
-                      langsung masuk ke Saldo Penampungan Xendit dan siap dicairkan ke rekening kontraktor.
-                    </p>
-                  </div>
-                )}
-
-                <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[11px] text-blue-900 dark:text-blue-200 leading-relaxed flex items-start gap-2">
-                  <Clock className="w-4 h-4 shrink-0 mt-0.5 text-[#1264F4]" />
-                  <span>
-                    Redirect browser <strong>tidak dianggap bukti lunas</strong>. Status transaksi baru
-                    berubah menjadi <strong>Pembayaran Berhasil (PAID)</strong> setelah backend
-                    memverifikasi Webhook resmi atau Status API{' '}
-                    {selectedGateway === 'XENDIT' ? 'Xendit' : 'Midtrans'}.
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => setShowPayModal(false)}
@@ -1929,19 +1895,16 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                     Batal
                   </button>
                   <button
-                    type="submit"
+                    type="button"
                     disabled={isCreatingOrder}
-                    className="px-4 py-2.5 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    onClick={() => void handleInstantIntermediaryDeposit()}
+                    className="px-4 py-2.5 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-sm"
                   >
-                    <CreditCard className="w-4 h-4" />
+                    <CheckCircle2 className="w-4 h-4" />
                     <span>
                       {isCreatingOrder
-                        ? selectedGateway === 'XENDIT'
-                          ? 'Membuat Invoice Xendit...'
-                          : 'Membuat Snap Token...'
-                        : selectedGateway === 'XENDIT'
-                          ? 'Buat Invoice Xendit (Mode Tes)'
-                          : 'Lanjutkan ke Pembayaran Midtrans'}
+                        ? 'Menyetorkan & Mengonfirmasi...'
+                        : 'Setor & Konfirmasi Lunas ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)'}
                     </span>
                   </button>
                 </div>

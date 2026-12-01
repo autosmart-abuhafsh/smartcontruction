@@ -569,6 +569,12 @@ const LEGACY_SEEDED_DEMO_IDS = new Set([
   'log-3',
 ]);
 
+export const ESCROW_INTERMEDIARY_COMPANY = 'PT. Autosmart Digital Solution';
+export const ESCROW_INTERMEDIARY_HOLDER = 'Ibu Indah Nilasari, S.Pd';
+export const ESCROW_INTERMEDIARY_ACCOUNT = '0115259976';
+export const ESCROW_INTERMEDIARY_FULL_LABEL =
+  'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)';
+
 export function sanitizeSmartBuildDatabase(
   raw: Partial<SmartBuildDatabase> | null | undefined,
   fallback: SmartBuildDatabase
@@ -676,9 +682,68 @@ export function sanitizeSmartBuildDatabase(
     ),
   }));
 
+  const organizations = pickTable(raw.organizations, fallback.organizations, 'org', true, false).map(
+    (org) => {
+      if (org.id === 'org-1' && org.name === 'SmartBuild Platform Core') {
+        return {
+          ...org,
+          name: ESCROW_INTERMEDIARY_COMPANY,
+        };
+      }
+      return org;
+    }
+  );
+
+  const users = pickTable(raw.users, fallback.users, 'usr', true, false).map((u) => {
+    if (
+      u.id === 'usr-admin' ||
+      u.role === 'super_admin' ||
+      u.name === 'Rendra Wijaya' ||
+      u.loginId === 'admin.rendra'
+    ) {
+      const isLegacyAdmin =
+        u.name === 'Rendra Wijaya' ||
+        u.loginId === 'admin.rendra' ||
+        !u.name ||
+        u.id === 'usr-admin';
+      if (isLegacyAdmin) {
+        return {
+          ...u,
+          name: u.name && u.name !== 'Rendra Wijaya' ? u.name : 'Agus Supaat, S.Pd',
+          loginId: u.loginId && u.loginId !== 'admin.rendra' ? u.loginId : 'agus.supaat',
+          password: u.password && u.password !== 'admin2026' ? u.password : 'agus2026',
+          email:
+            u.email && u.email !== 'admin@smartbuild.id'
+              ? u.email
+              : 'agus.supaat@smartbuild.id',
+          organizationName:
+            u.organizationName && u.organizationName !== 'SmartBuild Platform Core'
+              ? u.organizationName
+              : ESCROW_INTERMEDIARY_COMPANY,
+          position:
+            u.position && u.position !== 'System Administrator'
+              ? u.position
+              : 'Super Admin / System Administrator',
+          bankName: u.bankName || `Rekening Pihak Penengah (${ESCROW_INTERMEDIARY_COMPANY})`,
+          bankAccountNumber: u.bankAccountNumber || ESCROW_INTERMEDIARY_ACCOUNT,
+          bankAccountHolder: u.bankAccountHolder || 'IBU INDAH NILASARI, S.PD',
+        };
+      }
+    }
+    return u;
+  });
+
+  const activityLogs = pickTable(raw.activity_logs, fallback.activity_logs, 'log', false).map(
+    (log) => ({
+      ...log,
+      actorName:
+        log.actorName === 'Rendra Wijaya' ? 'Agus Supaat, S.Pd' : log.actorName,
+    })
+  );
+
   return {
-    organizations: pickTable(raw.organizations, fallback.organizations, 'org', true, false),
-    users: pickTable(raw.users, fallback.users, 'usr', true, false),
+    organizations,
+    users,
     projects,
     project_members: pickTable(raw.project_members, fallback.project_members, 'pm', false),
     contracts,
@@ -703,7 +768,7 @@ export function sanitizeSmartBuildDatabase(
     payments: pickTable(raw.payments, fallback.payments, 'pay', false),
     transactions: pickTable(raw.transactions, fallback.transactions, 'trx', false),
     notifications: pickTable(raw.notifications, fallback.notifications, 'notif', false),
-    activity_logs: pickTable(raw.activity_logs, fallback.activity_logs, 'log', false),
+    activity_logs: activityLogs,
     system_settings:
       raw.system_settings && typeof raw.system_settings === 'object'
         ? { ...fallback.system_settings, ...raw.system_settings }
