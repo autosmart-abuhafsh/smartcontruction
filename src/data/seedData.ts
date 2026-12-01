@@ -205,7 +205,7 @@ export const INITIAL_DATABASE: SmartBuildDatabase = {
     platformName: 'SmartBuild Enterprise',
     simulationModeBanner: false,
     bimAdapterEndpoint: 'https://api-adapter.smartbuild.local/v1/ifc-parser',
-    blockchainRpcAdapter: 'server://api/midtrans + escrow-custody-adapter (Server-Authoritative)',
+    blockchainRpcAdapter: 'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (Rek. 0115259976)',
     escrowAutoTrigger: true,
     strictRbacEnforcement: true,
     maxUploadSizeMb: 50,

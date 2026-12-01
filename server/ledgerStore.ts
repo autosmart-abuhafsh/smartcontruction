@@ -2363,6 +2363,33 @@ export function updateSharedCloudState(input: {
     sharedCloudState.updatedAt = new Date().toISOString();
     sharedCloudState.updatedBy = input.updatedBy || 'SmartBuild Client';
     persistSharedCloudStateToDisk();
+
+    const targetGasUrl = (
+      sharedCloudState.webAppUrl || globalFinancialLedger.getActiveAppsScriptUrl()
+    ).trim();
+    if (
+      targetGasUrl &&
+      targetGasUrl.startsWith('https://script.google.com/macros/s/') &&
+      sharedCloudState.database
+    ) {
+      const internalSecret = (process.env.INTERNAL_GAS_SHARED_SECRET || '').trim();
+      void fetch(targetGasUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+          ...(internalSecret ? { 'X-Internal-Secret': internalSecret } : {}),
+        },
+        body: JSON.stringify({
+          action: 'SYNC_DATABASE',
+          timestamp: sharedCloudState.updatedAt,
+          updatedBy: sharedCloudState.updatedBy,
+          database: sharedCloudState.database,
+          ledger: globalFinancialLedger.getLedgerState(),
+        }),
+      }).catch(() => {
+        // Non-blocking background sync to Apps Script
+      });
+    }
   }
   return getSharedCloudState();
 }

@@ -1339,6 +1339,15 @@ test('14. Built-in Xendit Mode Tes works out-of-the-box without external secret 
       assert.ok(getBody.database.projects.some((p) => p.id === 'prj-remote-2'));
       assert.ok(getBody.database.activity_logs.some((l) => l.id === 'log-remote-1'));
       assert.ok(getBody.database.activity_logs.some((l) => l.id === 'log-remote-2'));
+
+      try {
+        const fs = await import('node:fs');
+        if (fs.existsSync('/tmp/smartbuild_shared_state.json')) {
+          fs.unlinkSync('/tmp/smartbuild_shared_state.json');
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
     }
   );
 });

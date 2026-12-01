@@ -567,6 +567,10 @@ const LEGACY_SEEDED_DEMO_IDS = new Set([
   'log-1',
   'log-2',
   'log-3',
+  'prj-remote-1',
+  'prj-remote-2',
+  'log-remote-1',
+  'log-remote-2',
 ]);
 
 export const ESCROW_INTERMEDIARY_COMPANY = 'PT. Autosmart Digital Solution';

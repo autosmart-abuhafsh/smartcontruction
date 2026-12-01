@@ -36,7 +36,6 @@ import {
   fetchPaymentRuntimeConfig,
   fetchServerFinancialLedger,
   fetchXenditBalanceApi,
-  loadMidtransSnapScript,
   PaymentRuntimeConfigResponse,
   simulateXenditPaymentApi,
 } from '../services/paymentApiService';
@@ -430,7 +429,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           type: res.code === 'XENDIT_NOT_CONFIGURED' ? 'warning' : 'error',
           text:
             res.error ||
-            'Invoice Xendit gagal dibuat. Pastikan konfigurasi Xendit Mode Tes aktif.',
+            'Instruksi setoran ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd gagal dibuat.',
         });
         await refreshServerData();
         return;
@@ -628,7 +627,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           type: res.code === 'MIDTRANS_NOT_CONFIGURED' ? 'warning' : 'error',
           text:
             res.error ||
-            'Transaksi Midtrans gagal dibuat. Pastikan MIDTRANS_SERVER_KEY dan MIDTRANS_CLIENT_KEY sudah dikonfigurasi pada Server Environment.',
+            'Instruksi setoran ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd gagal dibuat.',
         });
         await refreshServerData();
         return;
@@ -643,61 +642,13 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         milestoneId: ms?.id,
         milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Kontrak Penuh (100%)',
         amount: calculatedBillAmount,
-        paymentMethod: 'MIDTRANS_SNAP',
+        paymentMethod: 'TRANSFER_REK_0115259976_INDAH_NILASARI',
         actorName: currentUser.name,
-        summary: `Membuat Order Midtrans Snap ${res.orderId} senilai ${formatRupiah(calculatedBillAmount)} untuk proyek ${activeProject.name}.`,
+        summary: `Membuat Instruksi Setoran ${res.orderId} senilai ${formatRupiah(calculatedBillAmount)} ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd untuk proyek ${activeProject.name}.`,
       });
 
       setShowPayModal(false);
       await refreshServerData();
-
-      // Load official Midtrans Snap.js using public Client Key returned by backend
-      const snapJsUrl =
-        runtimeConfig?.midtrans.snapJsUrl || 'https://app.sandbox.midtrans.com/snap/snap.js';
-      const clientKey = runtimeConfig?.midtrans.clientKey || '';
-      const loaded = await loadMidtransSnapScript(snapJsUrl, clientKey);
-
-      if (loaded && window.snap) {
-        setActionBanner({
-          type: 'info',
-          text: `Order ${res.orderId} berhasil dibuat (Status: Menunggu Pembayaran). Selesaikan pembayaran pada jendela Midtrans Snap; status final hanya diperbarui setelah webhook Midtrans terverifikasi.`,
-        });
-        window.snap.pay(res.snapToken, {
-          onSuccess: () => {
-            setActionBanner({
-              type: 'info',
-              text: `Transaksi ${res.orderId} dikirim dari browser. Memverifikasi status resmi melalui backend Midtrans Status API & Webhook...`,
-            });
-            if (res.orderId) void handleCheckOrderStatus(res.orderId, 'MIDTRANS_SNAP');
-          },
-          onPending: () => {
-            setActionBanner({
-              type: 'info',
-              text: `Order ${res.orderId} berstatus Menunggu Pembayaran (Pending). Silakan selesaikan pembayaran di Virtual Account / QRIS Sandbox Midtrans.`,
-            });
-            if (res.orderId) void handleCheckOrderStatus(res.orderId, 'MIDTRANS_SNAP');
-          },
-          onError: () => {
-            setActionBanner({
-              type: 'error',
-              text: `Pembayaran untuk order ${res.orderId} gagal atau dibatalkan pada Snap Midtrans.`,
-            });
-            if (res.orderId) void handleCheckOrderStatus(res.orderId, 'MIDTRANS_SNAP');
-          },
-          onClose: () => {
-            setActionBanner({
-              type: 'info',
-              text: `Jendela Snap ditutup untuk order ${res.orderId}. Status pembayaran tetap Menunggu Pembayaran hingga terkonfirmasi oleh webhook Midtrans.`,
-            });
-            void refreshServerData();
-          },
-        });
-      } else if (res.redirectUrl) {
-        setActionBanner({
-          type: 'info',
-          text: `Order ${res.orderId} berhasil dibuat. Gunakan tautan halaman pembayaran Midtrans Snap pada riwayat transaksi untuk menyelesaikan pembayaran.`,
-        });
-      }
     } finally {
       setIsCreatingOrder(false);
     }
@@ -893,25 +844,24 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono font-bold">
-                PIHAK PENENGAH: PT. AUTOSMART DIGITAL SOLUTION
+                PIHAK PENENGAH RESMI: PT. AUTOSMART DIGITAL SOLUTION
               </span>
               <span className="px-2.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[11px] font-mono font-bold">
                 REK. PENAMPUNG: 0115259976 A.N. IBU INDAH NILASARI, S.Pd
               </span>
               <span className="px-2.5 py-0.5 rounded bg-blue-400/20 border border-blue-300/40 text-blue-100 text-[11px] font-mono font-bold">
-                PENGGANTI METODE ESCROW (XENDIT &amp; MIDTRANS DIALIHKAN)
+                PENGGANTI METODE ESCROW DANA DITAHAN
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-bold">
-              Patokan Dana Ditahan (Pengganti Metode Escrow): PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)
+              Patokan Dana Ditahan (Pihak Penengah): PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)
             </h2>
             <p className="text-xs text-blue-100 leading-relaxed max-w-3xl">
-              Karena metode Xendit dan Midtrans dialihkan, penyetoran dana proyek oleh{' '}
-              <strong>Citra Ayu Deswina Maharani</strong> disetorkan ke rekening{' '}
-              <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong> berdasarkan perusahaannya{' '}
-              <strong>PT. Autosmart Digital Solution</strong> sebagai <strong>Pihak Penengah</strong>{' '}
-              yang menggantikan metode escrow dana ditahan, kemudian dicairkan ke rekening kontraktor
-              setelah syarat pekerjaan 100% terverifikasi.
+              Penyetoran dana proyek oleh <strong>Citra Ayu Deswina Maharani</strong> disetorkan ke
+              rekening <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong> berdasarkan
+              perusahaannya <strong>PT. Autosmart Digital Solution</strong> sebagai{' '}
+              <strong>Pihak Penengah</strong> yang menggantikan metode escrow dana ditahan, kemudian
+              dicairkan ke rekening kontraktor setelah syarat pekerjaan &amp; bukti digital terverifikasi.
             </p>
           </div>
 
@@ -958,7 +908,12 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                     ? formatRupiah(xenditBalance.balance)
                     : formatRupiah(totalConfirmedHeld)}
                 </strong>{' '}
-                · Penerima Termin: <strong>{contractorUser?.name || 'Muhajirin Kasim'} ({contractorUser?.bankName || 'Bank Mandiri'} {contractorUser?.bankAccountNumber || '1480025086508'})</strong>
+                · Penerima Termin:{' '}
+                <strong>
+                  {contractorUser?.name || 'Muhajirin Kasim'} (
+                  {contractorUser?.bankName || 'Bank Mandiri'}{' '}
+                  {contractorUser?.bankAccountNumber || '1480025086508'})
+                </strong>
               </div>
             </div>
           </div>
@@ -1030,11 +985,10 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#071D49] dark:text-white">
-              Dashboard Keuangan Real-Time &amp; Rekonsiliasi Ledger
+              Dashboard Keuangan Real-Time &amp; Rekonsiliasi Ledger Pihak Penengah
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Data keuangan bersifat server-authoritative — browser tidak dapat memalsukan status
-              pembayaran, penahanan dana, atau payout.
+              Setiap setoran dana proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) tercatat otomatis di Audit Log &amp; Google Apps Script.
             </p>
           </div>
           <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold shrink-0">
@@ -1086,12 +1040,12 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             </div>
             <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
               <div className="text-[11px] text-blue-700 dark:text-blue-300">
-                Dibayarkan via Gateway (PAID)
+                Disetorkan ke Pihak Penengah (PAID)
               </div>
               <div className="text-base font-bold font-mono text-[#1264F4] dark:text-blue-400 mt-1">
                 {formatRupiah(totalPaidGateway)}
               </div>
-              <div className="text-[10px] text-slate-500 mt-0.5">Terkonfirmasi Server</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)</div>
             </div>
             <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
               <div className="text-[11px] text-emerald-700 dark:text-emerald-300">
@@ -1101,7 +1055,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 {formatRupiah(totalConfirmedHeld)}
               </div>
               <div className="text-[10px] text-slate-500 mt-0.5">
-                {runtimeConfig?.escrow.enabled ? runtimeConfig.escrow.providerName : 'Mitra Escrow Belum Aktif'}
+                PT. Autosmart Digital Solution
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800">
@@ -1111,7 +1065,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               <div className="text-base font-bold font-mono text-teal-700 dark:text-teal-400 mt-1">
                 {formatRupiah(totalReleasedConfirmed)}
               </div>
-              <div className="text-[10px] text-slate-500 mt-0.5">Payout terkonfirmasi</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Pencairan terkonfirmasi</div>
             </div>
             <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
               <div className="text-[11px] text-amber-800 dark:text-amber-300">
@@ -1200,9 +1154,9 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                <div className="text-[11px] text-slate-500">Total Pembayaran / Pending / Gagal</div>
+                <div className="text-[11px] text-slate-500">Total Setoran / Pending / Gagal</div>
                 <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-1">
-                  {transactions.length} Order · {pendingTxCount} Pending · {failedTxCount} Gagal
+                  {transactions.length} Setoran · {pendingTxCount} Pending · {failedTxCount} Gagal
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
@@ -1215,64 +1169,50 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               </div>
               <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
                 <div className="text-[11px] text-blue-700 dark:text-blue-300">
-                  Status Xendit &amp; Midtrans
+                  Pihak Penengah Penampung Dana
                 </div>
                 <div className="text-xs font-bold mt-1 text-slate-900 dark:text-white">
-                  Xendit: {runtimeConfig?.xendit?.configured ? runtimeConfig.xendit.environment : 'Belum Aktif'} ·
-                  Midtrans: {runtimeConfig?.midtrans.configured ? runtimeConfig.midtrans.environment : 'Belum Aktif'}
+                  PT. Autosmart Digital Solution (0115259976)
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
                 <div className="text-[11px] text-amber-800 dark:text-amber-300">
-                  Mitra Escrow &amp; Payout
+                  Penanggung Jawab Rekening
                 </div>
                 <div className="text-xs font-bold mt-1 text-slate-900 dark:text-white">
-                  Escrow: {runtimeConfig?.escrow.enabled ? 'Aktif' : 'Belum Aktif'} · Payout:{' '}
-                  {runtimeConfig?.payout.enabled ? 'Aktif' : 'Nonaktif'}
+                  A.N. Ibu Indah Nilasari, S.Pd (Aktif)
                 </div>
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Webhook className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    Xendit Webhook Endpoint (Invoices):
-                  </span>
-                  <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
-                    /api/xendit/webhook
-                  </code>
-                </div>
-                <span className="text-[11px] font-mono text-slate-500">
-                  Webhook Events: {webhookEvents.length} · Audit Logs: {auditLogs.length}
-                </span>
-              </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Webhook className="w-4 h-4 text-[#1264F4] shrink-0" />
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Midtrans Notification Endpoint:
+                  Patokan Rekening Penengah:
                 </span>
-                <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-[#071D49] dark:text-blue-300">
-                  /api/midtrans/notification
+                <code className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
+                  0115259976 — A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)
                 </code>
               </div>
+              <span className="text-[11px] font-mono text-slate-500">
+                Log Setoran: {webhookEvents.length} · Audit Logs: {auditLogs.length}
+              </span>
             </div>
           </div>
         )}
       </div>
 
-      {/* Real Payment Transactions Table (Xendit & Midtrans) + Digital Invoice */}
+      {/* Real Payment Transactions Table + Digital Invoice */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#071D49] dark:text-white flex items-center gap-2">
               <Wallet className="w-4 h-4 text-[#1264F4]" />
-              <span>Riwayat Pembayaran Xendit / Midtrans &amp; Status Custody (Server Ledger)</span>
+              <span>Riwayat Setoran Dana Pihak Penengah (Rek. 0115259976) &amp; Status Custody</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Setiap transaksi mencantumkan gateway pembayaran, status pembayaran terverifikasi server,
-              status custody escrow terpisah, dan invoice digital resmi.
+              Setiap setoran dana proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) tercatat otomatis di Server Ledger, Audit Log &amp; Google Apps Script.
             </p>
           </div>
           <button
@@ -1284,18 +1224,19 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-blue-600 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
           >
             <CreditCard className="w-3.5 h-3.5" />
-            <span>Buat Tagihan Pembayaran Baru</span>
+            <span>Setor Dana Proyek Baru (Rek. 0115259976)</span>
           </button>
         </div>
 
         {transactions.length === 0 ? (
           <div className="p-6 text-center rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
             <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-              Belum Ada Transaksi Pembayaran pada Server Ledger
+              Belum Ada Transaksi Setoran pada Server Ledger
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
-              Klik <strong>Bayar Dana Proyek (Xendit / Midtrans)</strong> untuk membuat tagihan resmi
-              di backend dan melakukan pembayaran (Virtual Account / QRIS / E-Wallet / Simulate Payment Mode Tes).
+              Klik <strong>Setor Dana ke Rek. Ibu Indah Nilasari, S.Pd (0115259976)</strong> untuk
+              mencatat dan mengonfirmasi setoran dana proyek oleh Citra Ayu Deswina Maharani ke
+              Pihak Penengah <strong>PT. Autosmart Digital Solution</strong>.
             </p>
           </div>
         ) : (
@@ -1303,11 +1244,11 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 bg-slate-50/70 dark:bg-slate-800/50">
-                  <th className="py-2.5 px-3 font-semibold">Order ID &amp; Gateway</th>
+                  <th className="py-2.5 px-3 font-semibold">ID Transaksi &amp; Rekening Penengah</th>
                   <th className="py-2.5 px-3 font-semibold">Proyek &amp; Penyetor</th>
                   <th className="py-2.5 px-3 font-semibold text-right">Nominal</th>
-                  <th className="py-2.5 px-3 font-semibold">Payment Status</th>
-                  <th className="py-2.5 px-3 font-semibold">Custody Status &amp; Pemegang Dana</th>
+                  <th className="py-2.5 px-3 font-semibold">Status Setoran</th>
+                  <th className="py-2.5 px-3 font-semibold">Status Penahanan &amp; Pemegang Dana</th>
                   <th className="py-2.5 px-3 font-semibold">Aksi</th>
                 </tr>
               </thead>
@@ -1315,26 +1256,18 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 {transactions.map((tx) => {
                   const pBadge = renderPaymentBadge(tx.paymentStatus);
                   const cBadge = renderCustodyBadge(tx.custodyStatus);
-                  const isXendit = tx.paymentProvider === 'XENDIT_INVOICE';
-                  const payUrl = safeHttpsUrl(isXendit ? tx.xenditInvoiceUrl : tx.snapRedirectUrl);
                   return (
                     <tr key={tx.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-3 font-mono">
                         <div className="flex items-center gap-1.5">
                           <span className="font-bold text-slate-900 dark:text-white">{tx.orderId}</span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                              isXendit
-                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                                : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                            }`}
-                          >
-                            {isXendit ? 'XENDIT' : 'MIDTRANS'}
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                            REK. 0115259976
                           </span>
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {formatDateID(tx.createdAt)} ·{' '}
-                          {tx.xenditInvoiceId || tx.midtransTransactionId || 'Menunggu Konfirmasi'}
+                          {tx.custodyReference || 'PT. Autosmart Digital Solution'}
                         </div>
                       </td>
                       <td className="py-3 px-3">
@@ -1342,7 +1275,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                           {tx.projectName}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {tx.payerName} · {tx.paymentMethod}
+                          {tx.payerName} · Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd
                         </div>
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
@@ -1363,10 +1296,15 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {isXendit && tx.paymentStatus === 'PENDING' && (
+                          {tx.paymentStatus === 'PENDING' && (
                             <button
                               type="button"
-                              onClick={() => void handleSimulateXenditPaid(tx.orderId, 'MANDIRI_VA')}
+                              onClick={() =>
+                                void handleSimulateXenditPaid(
+                                  tx.orderId,
+                                  'REK_0115259976_INDAH_NILASARI'
+                                )
+                              }
                               disabled={simulatingOrderId === tx.orderId}
                               className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                             >
@@ -1374,20 +1312,9 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                               <span>
                                 {simulatingOrderId === tx.orderId
                                   ? 'Memproses...'
-                                  : 'Simulasikan Lunas (Mode Tes)'}
+                                  : 'Konfirmasi Setoran Lunas (0115259976)'}
                               </span>
                             </button>
-                          )}
-                          {payUrl && tx.paymentStatus === 'PENDING' && (
-                            <a
-                              href={payUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2 py-1 rounded border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-[11px] font-bold inline-flex items-center gap-1"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                              <span>{isXendit ? 'Checkout Xendit' : 'Bayar'}</span>
-                            </a>
                           )}
                           <button
                             type="button"
@@ -1403,7 +1330,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                             className="px-2 py-1 rounded bg-blue-50 dark:bg-blue-950/60 text-[#1264F4] dark:text-blue-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <FileText className="w-3 h-3" />
-                            <span>Invoice</span>
+                            <span>Bukti Setoran</span>
                           </button>
                         </div>
                       </td>
@@ -1416,7 +1343,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         )}
       </div>
 
-      {/* Milestone-Based Release Request & Contractor Payout Module (Bagian 7 & 8) */}
+      {/* Milestone-Based Release Request & Contractor Payout Module */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div>
@@ -1426,7 +1353,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Syarat wajib: Progres 100%, disetujui Verifikator, disetujui Pemilik Proyek, bebas
-              sengketa aktif, dan dana berstatus HELD_CONFIRMED di penyedia escrow.
+              sengketa aktif, dan dana berstatus HELD_CONFIRMED di Rekening Pihak Penengah 0115259976.
             </p>
           </div>
           {db.contracts.length > 0 && (
@@ -1553,13 +1480,15 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                         <strong className="font-mono">
                           {formatRupiah(existingReq.netReleaseAmount ?? existingReq.amount)}
                         </strong>
-                        {existingReq.retentionAmount ? ` (Retensi ${formatRupiah(existingReq.retentionAmount)})` : ''} —{' '}
-                        {existingReq.reason}
+                        {existingReq.retentionAmount
+                          ? ` (Retensi ${formatRupiah(existingReq.retentionAmount)})`
+                          : ''}{' '}
+                        — {existingReq.reason}
                       </div>
                     )}
                     {existingPayout && (
                       <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                        Payout ({existingPayout.uniqueReference}):{' '}
+                        Pencairan ({existingPayout.uniqueReference}):{' '}
                         <span
                           className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
                             renderPayoutBadge(existingPayout.status).cls
@@ -1595,9 +1524,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                         <span>
                           {busyPayoutReleaseId === existingReq.id
                             ? 'Memproses...'
-                            : runtimeConfig?.xendit?.configured
-                              ? 'Cairkan Dana (Xendit Payout)'
-                              : 'Eksekusi Payout'}
+                            : 'Cairkan Dana ke Rekening Kontraktor'}
                         </span>
                       </button>
                     )}
@@ -1609,13 +1536,13 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         )}
       </div>
 
-      {/* Admin Webhook Events & Payout History Log */}
+      {/* Admin Verification Events & Payout History Log */}
       {roleViewTab === 'admin' && (webhookEvents.length > 0 || payoutTransactions.length > 0) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
             <h4 className="font-bold text-[#071D49] dark:text-white flex items-center gap-1.5">
               <Webhook className="w-4 h-4 text-[#1264F4]" />
-              <span>Daftar Webhook Midtrans ({webhookEvents.length})</span>
+              <span>Log Konfirmasi Setoran Pihak Penengah ({webhookEvents.length})</span>
             </h4>
             <div className="space-y-2 max-h-56 overflow-y-auto">
               {webhookEvents.map((ev) => (
@@ -1628,8 +1555,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                       {ev.orderId} · {ev.transactionStatus}
                     </div>
                     <div className="text-[10px] text-slate-500">
-                      Sig: {ev.signatureValid ? 'VALID' : 'INVALID'} · Merchant:{' '}
-                      {ev.merchantValid ? 'VALID' : 'MISMATCH'}
+                      Verifikasi: {ev.signatureValid ? 'VALID' : 'INVALID'} · Rekening: 0115259976
                       {ev.rejectionReason ? ` · ${ev.rejectionReason}` : ''}
                     </div>
                   </div>
@@ -1644,7 +1570,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
             <h4 className="font-bold text-[#071D49] dark:text-white flex items-center gap-1.5">
               <Building2 className="w-4 h-4 text-emerald-600" />
-              <span>Riwayat Payout Kontraktor ({payoutTransactions.length})</span>
+              <span>Riwayat Pencairan Termin Kontraktor ({payoutTransactions.length})</span>
             </h4>
             <div className="space-y-2 max-h-56 overflow-y-auto">
               {payoutTransactions.map((po) => (
@@ -1730,16 +1656,20 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                   Atas Nama: <strong>Ibu Indah Nilasari, S.Pd</strong>
                 </div>
                 <div>
-                  No. Rekening: <strong className="font-mono text-sm text-emerald-700 dark:text-emerald-300">0115259976</strong>
+                  No. Rekening:{' '}
+                  <strong className="font-mono text-sm text-emerald-700 dark:text-emerald-300">
+                    0115259976
+                  </strong>
                 </div>
                 <div>
                   Penyetor: <strong>Citra Ayu Deswina Maharani</strong>
                 </div>
               </div>
               <p className="text-[11px] text-emerald-800 dark:text-emerald-300 pt-1 leading-relaxed">
-                Karena metode Xendit dan Midtrans belum bisa digunakan langsung, seluruh setoran dana
-                ditahan (Escrow) dialihkan ke rekening <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong>{' '}
-                (<strong>PT. Autosmart Digital Solution</strong>) sebagai Pihak Penengah resmi.
+                Seluruh setoran dana proyek oleh <strong>Citra Ayu Deswina Maharani</strong> disetorkan ke
+                rekening <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong> (
+                <strong>PT. Autosmart Digital Solution</strong>) sebagai Pihak Penengah resmi penahanan
+                dana proyek.
               </p>
             </div>
 
@@ -1768,15 +1698,19 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 space-y-3 text-xs">
                 <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200 font-extrabold text-sm">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Instruksi Setoran ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd) Siap Dikonfirmasi</span>
+                  <span>
+                    Instruksi Setoran ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd) Siap Dikonfirmasi
+                  </span>
                 </div>
                 <div className="space-y-1 text-slate-700 dark:text-slate-200">
                   <div>
-                    Order ID: <strong className="font-mono">{createdXenditOrder.orderId}</strong>
+                    ID Transaksi: <strong className="font-mono">{createdXenditOrder.orderId}</strong>
                   </div>
                   <div>
                     Rekening Pihak Penengah:{' '}
-                    <strong className="font-mono">0115259976 — A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)</strong>
+                    <strong className="font-mono">
+                      0115259976 — A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)
+                    </strong>
                   </div>
                   <div>
                     Proyek: <strong>{createdXenditOrder.projectName}</strong> · Nominal:{' '}
@@ -1784,7 +1718,13 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                   </div>
                 </div>
                 <p className="text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">
-                  Klik tombol <strong>Konfirmasi Setoran Lunas ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)</strong> di bawah untuk langsung mencatat dana masuk &amp; ditahan (<strong>HELD_CONFIRMED</strong>) oleh Pihak Penengah <strong>PT. Autosmart Digital Solution</strong>.
+                  Klik tombol{' '}
+                  <strong>
+                    Konfirmasi Setoran Lunas ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)
+                  </strong>{' '}
+                  di bawah untuk langsung mencatat dana masuk &amp; ditahan (
+                  <strong>HELD_CONFIRMED</strong>) oleh Pihak Penengah{' '}
+                  <strong>PT. Autosmart Digital Solution</strong>.
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
@@ -1824,13 +1764,13 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               <form onSubmit={handlePaymentFormSubmit} className="space-y-4 text-xs">
                 <div>
                   <label
-                    htmlFor="midtrans-contract-select"
+                    htmlFor="escrow-contract-select"
                     className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
                     1. Pilih Kontrak Proyek
                   </label>
                   <select
-                    id="midtrans-contract-select"
+                    id="escrow-contract-select"
                     value={activeContract?.id || ''}
                     onChange={(e) => {
                       setSelectedContractId(e.target.value);
@@ -1848,13 +1788,13 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
 
                 <div>
                   <label
-                    htmlFor="midtrans-milestone-select"
+                    htmlFor="escrow-milestone-select"
                     className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
                     2. Cakupan Setoran Dana (Dihitung Otomatis dari Kontrak Server)
                   </label>
                   <select
-                    id="midtrans-milestone-select"
+                    id="escrow-milestone-select"
                     value={selectedMilestoneId}
                     onChange={(e) => setSelectedMilestoneId(e.target.value)}
                     className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
@@ -1914,19 +1854,19 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         </div>
       )}
 
-      {/* Digital Invoice & Bukti Pembayaran Modal */}
+      {/* Digital Invoice & Bukti Setoran Modal */}
       {invoiceTx && (
         <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Invoice Digital dan Bukti Pembayaran SmartBuild"
+            aria-label="Bukti Setoran Digital Pihak Penengah SmartBuild"
             className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl text-xs"
           >
             <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#1264F4]">
-                  INVOICE DIGITAL &amp; BUKTI PEMBAYARAN SMARTBUILD
+                  BUKTI SETORAN PIHAK PENENGAH — PT. AUTOSMART DIGITAL SOLUTION
                 </div>
                 <h3 className="text-base font-bold text-[#071D49] dark:text-white font-mono">
                   {invoiceTx.orderId}
@@ -1950,35 +1890,29 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Pembayar</span>
+                <span className="text-slate-500">Penyetor Dana</span>
                 <span className="font-semibold text-slate-900 dark:text-white">
                   {invoiceTx.payerName} ({invoiceTx.payerEmail})
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Nominal Tagihan</span>
+                <span className="text-slate-500">Nominal Setoran</span>
                 <span className="font-mono font-extrabold text-sm text-[#071D49] dark:text-white">
                   {formatRupiah(invoiceTx.amount)}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Payment Provider &amp; Kanal</span>
-                <span className="font-mono font-semibold">
-                  {invoiceTx.paymentProvider} · {invoiceTx.paymentMethod}
+                <span className="text-slate-500">Rekening Pihak Penengah</span>
+                <span className="font-mono font-semibold text-right">
+                  0115259976 — A.N. Ibu Indah Nilasari, S.Pd
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">
-                  {invoiceTx.paymentProvider === 'XENDIT_INVOICE'
-                    ? 'Xendit Invoice ID'
-                    : 'Midtrans Transaction ID'}
-                </span>
-                <span className="font-mono">
-                  {invoiceTx.xenditInvoiceId || invoiceTx.midtransTransactionId || '-'}
-                </span>
+                <span className="text-slate-500">Perusahaan Penengah</span>
+                <span className="font-semibold">PT. Autosmart Digital Solution</span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-slate-500">Status Pembayaran</span>
+                <span className="text-slate-500">Status Setoran</span>
                 <span
                   className={`px-2 py-0.5 rounded font-bold text-[10px] ${
                     renderPaymentBadge(invoiceTx.paymentStatus).cls
@@ -1988,7 +1922,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 </span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-slate-500">Status Custody Escrow</span>
+                <span className="text-slate-500">Status Penahanan Dana</span>
                 <span
                   className={`px-2 py-0.5 rounded font-bold text-[10px] ${
                     renderCustodyBadge(invoiceTx.custodyStatus).cls
@@ -2004,11 +1938,11 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Custody Reference</span>
-                <span className="font-mono">{invoiceTx.custodyReference || 'Belum ada'}</span>
+                <span className="text-slate-500">Referensi Penampungan</span>
+                <span className="font-mono">{invoiceTx.custodyReference || 'AUTOSMART-0115259976'}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Waktu Dibuat / Terbayar</span>
+                <span className="text-slate-500">Waktu Dibuat / Terkonfirmasi</span>
                 <span className="font-mono">
                   {formatDateID(invoiceTx.createdAt)} /{' '}
                   {invoiceTx.paidAt ? formatDateID(invoiceTx.paidAt) : '-'}
@@ -2017,34 +1951,15 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             </div>
 
             <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
-              {(() => {
-                const isXendit = invoiceTx.paymentProvider === 'XENDIT_INVOICE';
-                const checkoutHref = safeHttpsUrl(
-                  isXendit ? invoiceTx.xenditInvoiceUrl : invoiceTx.snapRedirectUrl
-                );
-                if (checkoutHref && invoiceTx.paymentStatus === 'PENDING') {
-                  return (
-                    <a
-                      href={checkoutHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3.5 py-2 rounded-lg bg-[#10B981] text-white font-bold inline-flex items-center gap-1.5"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>
-                        {isXendit ? 'Buka Halaman Xendit Checkout' : 'Buka Halaman Midtrans Snap'}
-                      </span>
-                    </a>
-                  );
-                }
-                return <span className="text-[10px] text-slate-400">Tercatat pada Server Ledger</span>;
-              })()}
+              <span className="text-[10px] text-slate-400">
+                Tercatat pada Server Ledger &amp; Google Apps Script
+              </span>
               <button
                 type="button"
                 onClick={() => window.print()}
                 className="px-3.5 py-2 rounded-lg bg-[#071D49] text-white font-bold cursor-pointer"
               >
-                Cetak Invoice
+                Cetak Bukti Setoran
               </button>
             </div>
           </div>

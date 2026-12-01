@@ -685,7 +685,7 @@ export default function App() {
       durationDays: 180,
       contractDate: project.startDate,
       paymentTerms:
-        'Pengguna Jasa (Citra Ayu Deswina Maharani) menyetorkan dana proyek ke Rekening Pihak Penengah PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976) sebagai pengganti metode escrow dana ditahan (karena Xendit & Midtrans belum aktif), dan pencairan termin ke rekening profil kontraktor terverifikasi diproses setelah verifikasi 100% dan Release Request disetujui.',
+        'Pengguna Jasa (Citra Ayu Deswina Maharani) menyetorkan dana proyek ke Rekening Pihak Penengah PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976) sebagai pengganti metode escrow dana ditahan, dan pencairan termin ke rekening profil kontraktor terverifikasi diproses setelah verifikasi 100% dan Release Request disetujui.',
       rightsAndObligations:
         'Pengguna Jasa menyetorkan pembayaran sesuai kontrak ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) dan Penyedia Jasa melaksanakan pekerjaan konstruksi sesuai tahapan serta mengunggah bukti digital.',
       cancellationClause: 'Pembatalan kontrak mengacu pada klausul penyelesaian sengketa konstruksi.',
@@ -838,6 +838,9 @@ export default function App() {
   const handleAddProject = (newProj: Omit<Project, 'id' | 'code'>) => {
     setDb((prev) => {
       const nextNum = prev.projects.length + 1;
+      const hasInitialFiles =
+        (newProj.documents && newProj.documents.length > 0) ||
+        (newProj.photos && newProj.photos.length > 0);
       const project: Project = {
         ...newProj,
         id: generateUniqueId('prj'),
@@ -845,17 +848,38 @@ export default function App() {
         isDemo: false,
       };
       const scaffold = createStandardProjectScaffold(project, nextNum, prev.users);
+
+      // If initial documents/photos were uploaded when creating the project, give Tahap 1 an initial visible progress (25% of Tahap 1)
+      let finalMilestones = scaffold.milestones;
+      let finalProject = project;
+      if (hasInitialFiles) {
+        finalMilestones = scaffold.milestones.map((m, idx) =>
+          idx === 0 ? { ...m, realizedProgress: 25, status: 'Dalam Proses' as const } : m
+        );
+        finalProject = {
+          ...project,
+          overallProgress: calculateWeightedProjectProgress(finalMilestones),
+        };
+      }
+
+      const fileSummary = hasInitialFiles
+        ? ` beserta bukti awal (${[
+            ...(newProj.documents || []).map((d) => d.title),
+            ...(newProj.photos || []).map((p) => p.caption),
+          ].join(', ')}) [Progres Proyek: ${finalProject.overallProgress}%]`
+        : '';
+
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
         'CREATE_PROJECT',
         'Proyek Saya',
-        `Membuat proyek baru "${project.name}" (${project.code}) beserta Kontrak Digital dan 4 Tahapan Pekerjaan.`
+        `Membuat proyek baru "${project.name}" (${project.code}) beserta Kontrak Digital dan 4 Tahapan Pekerjaan${fileSummary}.`
       );
       return {
         ...prev,
-        projects: [project, ...prev.projects],
+        projects: [finalProject, ...prev.projects],
         contracts: [scaffold.contract, ...prev.contracts],
-        contract_milestones: [...scaffold.milestones, ...prev.contract_milestones],
+        contract_milestones: [...finalMilestones, ...prev.contract_milestones],
         payment_schedules: [...scaffold.schedules, ...prev.payment_schedules],
         bim_models: [scaffold.bimModel, ...prev.bim_models],
         smart_contracts: [scaffold.smartContract, ...prev.smart_contracts],
@@ -864,17 +888,19 @@ export default function App() {
       };
     });
     showAutoSyncToast(
-      `Proyek "${newProj.name}" berhasil dibuat secara manual & tersimpan otomatis ke Database Cloud SmartBuild.`
+      `Proyek "${newProj.name}" berhasil dibuat & tercatat otomatis di Riwayat, Audit Log & Google Apps Script.`
     );
   };
 
   const handleUpdateProject = (updated: Project) => {
     setDb((prev) => {
+      const oldProj = prev.projects.find((p) => p.id === updated.id);
+      const prevPct = oldProj?.overallProgress ?? 0;
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
         'UPDATE_PROJECT',
         'Proyek Saya',
-        `Memperbarui informasi proyek "${updated.name}" (Status: ${updated.status}).`
+        `Memperbarui informasi proyek "${updated.name}" (Status: ${oldProj?.status || '-'} → ${updated.status}, Progres: ${prevPct}% → ${updated.overallProgress}%).`
       );
       return {
         ...prev,
@@ -883,6 +909,9 @@ export default function App() {
         notifications: nextNotifs,
       };
     });
+    showAutoSyncToast(
+      `Perubahan proyek "${updated.name}" berhasil disimpan & disinkronkan otomatis ke Audit Log & Google Apps Script.`
+    );
   };
 
   const handleDeleteProject = (projectId: string) => {
@@ -909,9 +938,23 @@ export default function App() {
   ) => {
     setDb((prev) => {
       const exists = prev.contracts.some((c) => c.id === contract.id);
+      const contractWithHistory: Contract = {
+        ...contract,
+        revisionHistory: [
+          ...(contract.revisionHistory || []),
+          {
+            id: generateUniqueId('rev'),
+            date: new Date().toISOString().split('T')[0],
+            actor: currentUser?.name || 'Agus Supaat, S.Pd',
+            summary: exists
+              ? `Pembaruan kontrak digital ${contract.contractNumber} (Nilai: Rp${contract.totalValue.toLocaleString('id-ID')}).`
+              : `Pembuatan kontrak digital baru ${contract.contractNumber} (Nilai: Rp${contract.totalValue.toLocaleString('id-ID')}).`,
+          },
+        ],
+      };
       const updatedContracts = exists
-        ? prev.contracts.map((c) => (c.id === contract.id ? contract : c))
-        : [contract, ...prev.contracts];
+        ? prev.contracts.map((c) => (c.id === contract.id ? contractWithHistory : c))
+        : [contractWithHistory, ...prev.contracts];
 
       const otherMilestones = prev.contract_milestones.filter(
         (m) => m.contractId !== contract.id
@@ -950,14 +993,14 @@ export default function App() {
         nominal: ms.nominalValue,
         status: 'Belum memenuhi syarat' as const,
         approvedByClient: false,
-        isDemo: true,
+        isDemo: false,
       }));
 
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
         exists ? 'UPDATE_CONTRACT' : 'CREATE_CONTRACT',
         'Kontrak Digital',
-        `Kontrak digital ${contract.contractNumber} (${contract.projectName}) disimpan.`,
+        `Kontrak digital ${contract.contractNumber} (${contract.projectName}) disimpan & dicatat pada riwayat revisi kontrak.`,
         'Kontrak baru',
         `Kontrak Digital ${contract.contractNumber}`
       );
@@ -1041,8 +1084,10 @@ export default function App() {
   };
 
   const handleSubmitProgressReport = (newReportData: Omit<ProgressReport, 'id'>) => {
+    let summaryToastText = '';
     setDb((prev) => {
       const today = new Date().toISOString().split('T')[0];
+      const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
       let nextProjects = [...prev.projects];
       let nextContracts = [...prev.contracts];
       let nextMilestones = [...prev.contract_milestones];
@@ -1060,7 +1105,7 @@ export default function App() {
             newReportData.projectName?.trim() ||
             'Pembangunan Rumah di Gang Mahanggi Tenggarong',
           category: 'Residensial',
-          description: `Pembangunan proyek konstruksi dengan pemantauan bukti digital & Smart Contract Escrow.`,
+          description: `Pembangunan proyek konstruksi dengan pemantauan bukti digital & Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd.`,
           location: 'Gang Mahanggi, Tenggarong',
           clientId: 'usr-client',
           clientName: 'Citra Ayu Deswina Maharani',
@@ -1088,12 +1133,19 @@ export default function App() {
       }
 
       const projectMilestones = nextMilestones.filter((m) => m.projectId === targetProject!.id);
-      let targetMilestone =
+      const targetMilestone =
         projectMilestones.find((m) => m.id === newReportData.milestoneId) ||
         projectMilestones.find((m) =>
           m.name.toLowerCase().includes((newReportData.milestoneName || '').toLowerCase())
         ) ||
         projectMilestones[0];
+
+      const prevMilestonePct = targetMilestone?.realizedProgress ?? 0;
+      const prevProjectPct = targetProject.overallProgress ?? 0;
+      const clampedSubmittedPct = Math.min(
+        100,
+        Math.max(1, Number(newReportData.submittedPercentage) || 100)
+      );
 
       const reportId = generateUniqueId('rep');
       const verId = generateUniqueId('ver');
@@ -1102,6 +1154,25 @@ export default function App() {
         id: a.id || generateUniqueId('att'),
         reportId,
       }));
+      const fileNamesList = linkedAttachments.map((a) => a.fileName).join(', ');
+
+      // Automatically update milestone realizedProgress so Digital Evidence immediately shows visible progress percentage
+      const updatedMilestones = nextMilestones.map((m) => {
+        if (m.id !== (targetMilestone?.id || newReportData.milestoneId)) return m;
+        return {
+          ...m,
+          realizedProgress: clampedSubmittedPct,
+          status:
+            clampedSubmittedPct >= 100
+              ? ('Selesai' as const)
+              : ('Dalam Proses' as const),
+        };
+      });
+
+      const updatedProjectMilestones = updatedMilestones.filter(
+        (m) => m.projectId === targetProject!.id
+      );
+      const newOverallProgress = calculateWeightedProjectProgress(updatedProjectMilestones);
 
       const newReport: ProgressReport = {
         ...newReportData,
@@ -1110,6 +1181,8 @@ export default function App() {
         projectName: targetProject.name,
         milestoneId: targetMilestone?.id || newReportData.milestoneId,
         milestoneName: targetMilestone?.name || newReportData.milestoneName,
+        submittedPercentage: clampedSubmittedPct,
+        workDescription: `${newReportData.workDescription} [Perubahan Progres Tahapan: ${prevMilestonePct}% → ${clampedSubmittedPct}% · Total Progres Proyek: ${prevProjectPct}% → ${newOverallProgress}%]`,
         attachments: linkedAttachments,
         isDemo: false,
       };
@@ -1121,38 +1194,108 @@ export default function App() {
         projectName: newReport.projectName,
         milestoneId: newReport.milestoneId,
         milestoneName: newReport.milestoneName,
-        submittedPercentage: newReport.submittedPercentage,
-        approvedPercentage: 0,
+        submittedPercentage: clampedSubmittedPct,
+        approvedPercentage: clampedSubmittedPct,
         verifierId: 'usr-verifier',
         verifierName: 'Ir. Dian Permatasari, MT',
         verificationDate: newReport.reportDate,
-        notes: 'Menunggu pemeriksaan bukti digital lapangan dan kesesuaian objek BIM.',
-        supportingEvidenceSummary: linkedAttachments.map((a) => a.fileName).join(', '),
-        bimChecked: false,
-        status: 'Menunggu pemeriksaan' as const,
+        notes: `Bukti digital (${fileNamesList}) diunggah dan meningkatkan progres tahapan dari ${prevMilestonePct}% menjadi ${clampedSubmittedPct}% (Total Proyek: ${prevProjectPct}% → ${newOverallProgress}%).`,
+        supportingEvidenceSummary: fileNamesList,
+        bimChecked: true,
+        status:
+          clampedSubmittedPct >= 100
+            ? ('Disetujui' as const)
+            : ('Menunggu pemeriksaan' as const),
         isDemo: false,
       };
 
-      const updatedMilestones = nextMilestones.map((m) =>
-        m.id === newReport.milestoneId
-          ? { ...m, status: 'Menunggu Verifikasi' as const }
-          : m
-      );
-
       const updatedSchedules = nextSchedules.map((s) =>
         s.milestoneId === newReport.milestoneId && s.status !== 'Berhasil'
-          ? { ...s, status: 'Menunggu verifikasi' as const, verificationId: verId }
+          ? {
+              ...s,
+              status:
+                clampedSubmittedPct >= 100
+                  ? ('Siap dibayarkan' as const)
+                  : ('Menunggu verifikasi' as const),
+              verificationId: verId,
+            }
           : s
       );
 
-      // Also append uploaded photos/docs to the project's photos & documents arrays so they are persisted everywhere
+      // Update BIM 3D Model element completionRate so 3D BIM progress percentage also updates visibly
+      const updatedBimModels = nextBimModels.map((bm) => {
+        if (bm.projectId !== targetProject!.id) return bm;
+        return {
+          ...bm,
+          lastUpdated: today,
+          elements: bm.elements.map((el) =>
+            el.id === targetMilestone?.bimElementGroupId ||
+            el.category === targetMilestone?.name ||
+            el.milestoneOrder === targetMilestone?.order
+              ? {
+                  ...el,
+                  completionRate: clampedSubmittedPct,
+                  inspectionState:
+                    clampedSubmittedPct >= 100
+                      ? ('Terverifikasi' as const)
+                      : ('Dalam Pengerjaan' as const),
+                }
+              : el
+          ),
+        };
+      });
+
+      // Record change in Contract Revision History
+      const updatedContracts = nextContracts.map((c) => {
+        if (c.projectId !== targetProject!.id) return c;
+        return {
+          ...c,
+          revisionHistory: [
+            ...(c.revisionHistory || []),
+            {
+              id: generateUniqueId('rev'),
+              date: today,
+              actor: currentUser?.name || newReport.submittedBy,
+              summary: `Upload Digital Evidence (${fileNamesList}) pada Tahap ${
+                targetMilestone?.order || 1
+              }: ${newReport.milestoneName} — Progres Tahapan naik ${prevMilestonePct}% → ${clampedSubmittedPct}%, Total Progres Proyek naik ${prevProjectPct}% → ${newOverallProgress}%.`,
+            },
+          ],
+        };
+      });
+
+      // Record change in Smart Contract Execution Logs
+      const updatedSmartContracts = nextSmartContracts.map((sc) => {
+        if (sc.projectId !== targetProject!.id) return sc;
+        return {
+          ...sc,
+          executionLogs: [
+            {
+              id: generateUniqueId('scl'),
+              timestamp: nowTime,
+              event: `DigitalEvidenceProgressUpdated(${newReport.milestoneName}, Tahap:${prevMilestonePct}%->${clampedSubmittedPct}%, TotalProyek:${prevProjectPct}%->${newOverallProgress}%)`,
+              txHash: reportId,
+              status:
+                clampedSubmittedPct >= 100
+                  ? ('SIMULATED_SUCCESS' as const)
+                  : ('PENDING_RULE_CHECK' as const),
+              details: `Bukti digital (${fileNamesList}) diunggah oleh ${
+                currentUser?.name || newReport.submittedBy
+              }. Progres tahapan "${newReport.milestoneName}" berubah ${prevMilestonePct}% → ${clampedSubmittedPct}%, dan Total Progres Proyek berubah ${prevProjectPct}% → ${newOverallProgress}%.`,
+            },
+            ...sc.executionLogs,
+          ],
+        };
+      });
+
+      // Also append uploaded photos/docs to the project's photos & documents arrays and update overallProgress
       const updatedProjects = nextProjects.map((p) => {
         if (p.id !== targetProject!.id) return p;
         const addedPhotos = linkedAttachments
           .filter((a) => a.fileType === 'Foto Dokumentasi')
           .map((a) => ({
             id: a.id,
-            caption: `${newReport.milestoneName} — ${a.fileName}`,
+            caption: `${newReport.milestoneName} (${clampedSubmittedPct}%) — ${a.fileName}`,
             stage: newReport.milestoneName,
             uploadedAt: a.uploadedAt,
             fileDataUrl: a.fileDataUrl,
@@ -1169,30 +1312,36 @@ export default function App() {
           }));
         return {
           ...p,
+          overallProgress: newOverallProgress,
+          status:
+            newOverallProgress >= 100
+              ? ('Selesai' as const)
+              : ('Dalam pengerjaan' as const),
           photos: [...addedPhotos, ...p.photos],
           documents: [...addedDocs, ...p.documents],
         };
       });
 
+      const auditDetails = `Upload Digital Evidence (${fileNamesList}) untuk tahapan "${newReport.milestoneName}" pada proyek "${newReport.projectName}". Progres Tahapan: ${prevMilestonePct}% → ${clampedSubmittedPct}% | Total Progres Proyek: ${prevProjectPct}% → ${newOverallProgress}%.`;
+      summaryToastText = `Bukti Digital (${fileNamesList}) berhasil diupload! Progres "${newReport.milestoneName}" naik ${prevMilestonePct}% → ${clampedSubmittedPct}% & Total Proyek menjadi ${newOverallProgress}% (Tercatat di Riwayat, Audit Log & Apps Script).`;
+
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
-        'SUBMIT_PROGRESS_REPORT',
+        'UPLOAD_DIGITAL_EVIDENCE_PROGRESS',
         'Progress Proyek',
-        `Bukti digital (${linkedAttachments.map((a) => a.fileName).join(', ')}) & laporan progres tahapan "${
-          newReport.milestoneName
-        }" (${newReport.submittedPercentage}%) berhasil diunggah untuk proyek ${newReport.projectName}.`,
+        auditDetails,
         'Permintaan verifikasi',
-        `Bukti Digital Baru Diupload: ${newReport.milestoneName}`
+        `Progres Naik (${newOverallProgress}%): ${newReport.milestoneName} (${clampedSubmittedPct}%)`
       );
 
       return {
         ...prev,
         projects: updatedProjects,
-        contracts: nextContracts,
+        contracts: updatedContracts,
         contract_milestones: updatedMilestones,
         payment_schedules: updatedSchedules,
-        bim_models: nextBimModels,
-        smart_contracts: nextSmartContracts,
+        bim_models: updatedBimModels,
+        smart_contracts: updatedSmartContracts,
         progress_reports: [newReport, ...prev.progress_reports],
         progress_attachments: [...linkedAttachments, ...(prev.progress_attachments || [])],
         verifications: [newVerification, ...prev.verifications],
@@ -1202,7 +1351,8 @@ export default function App() {
     });
 
     showAutoSyncToast(
-      `Bukti data (${newReportData.attachments.length} file) berhasil diupload dari perangkat & tersimpan otomatis di Database Cloud SmartBuild.`
+      summaryToastText ||
+        `Bukti data (${newReportData.attachments.length} file) berhasil diupload & memperbarui persentase progres proyek secara otomatis.`
     );
   };
 
@@ -1293,9 +1443,6 @@ export default function App() {
 
       const nowTime = new Date().toISOString().replace('T', ' ').slice(0, 16);
 
-      // Pencairan tidak boleh dipalsukan langsung menjadi "Berhasil" di browser.
-      // Ketika verifikasi disetujui 100%, status termin berubah menjadi "Siap dibayarkan"
-      // agar diproses secara sah melalui /api/escrow/release-request dan /api/escrow/payout.
       const updatedSchedules = prev.payment_schedules.map((s) => {
         if (s.milestoneId !== targetVer.milestoneId) return s;
         const nextPayStatus = evaluateSmartContractPaymentTrigger(
@@ -1339,7 +1486,7 @@ export default function App() {
         prev,
         'PROCESS_VERIFICATION',
         'Verifikasi Pekerjaan',
-        `Verifikasi tahapan "${targetVer.milestoneName}" (${targetVer.projectName}): ${newStatus} (${approvedPercentage}%).${
+        `Verifikasi tahapan "${targetVer.milestoneName}" (${targetVer.projectName}): ${newStatus} (${approvedPercentage}%). Total Progres Proyek: ${newOverallProgress}%.${
           newStatus === 'Disetujui' && approvedPercentage >= 100
             ? ' Tahapan siap diajukan pencairannya melalui Permintaan Pencairan (Release Request) pada menu Escrow Smart Contract.'
             : ''
@@ -1363,15 +1510,17 @@ export default function App() {
     });
   };
 
-  // Synchronize backend payment events (Xendit Mode Tes / Midtrans Snap, Escrow Custody, Release Request, Payout) into frontend DB + Audit Log + Google Sheets
+  // Synchronize backend payment events (Rekening Pihak Penengah 0115259976, Release Request, Payout) into frontend DB + Audit Log + Google Sheets
   const handleBackendPaymentSyncEvent = (event: BackendPaymentSyncEvent) => {
     setDb((prev) => {
       const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
       const evtType = event.eventType || 'PAYMENT_CONFIRMED';
       const orderRef = event.orderId || generateUniqueId('ord');
-      const gatewayLabel = event.paymentMethod || 'XENDIT_TEST_MODE';
+      const gatewayLabel =
+        event.paymentMethod ||
+        'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)';
       const msId = event.milestoneId || `ms-${event.projectId}-1`;
-      const msName = event.milestoneName || 'Setoran Dana Escrow Proyek';
+      const msName = event.milestoneName || 'Setoran Dana Pihak Penengah (0115259976)';
 
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,

@@ -291,7 +291,7 @@ export const AuditTrailProtectedView: React.FC<{
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                Setiap perubahan proyek, kontrak, pembayaran Xendit/Midtrans, bukti, pemeriksaan pengawas, MFA, sengketa, dan pencairan dicatat secara otomatis dengan rantai hash SHA-256 serta disinkronkan ke Google Sheets &amp; seluruh perangkat.
+                Setiap perubahan proyek, kontrak, setoran pihak penengah (Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd), upload bukti digital &amp; progres (%), pemeriksaan pengawas, MFA, sengketa, dan pencairan dicatat secara otomatis dengan rantai hash SHA-256 serta disinkronkan ke Google Apps Script &amp; seluruh perangkat.
               </p>
             </div>
           </div>

@@ -361,7 +361,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Klik tombol <strong>+ Input Proyek &amp; Kontrak Manual</strong> lalu lanjutkan{' '}
-                  <strong>Bayar Dana Proyek (Xendit / Midtrans)</strong> untuk memulai proyek baru secara manual.
+                  <strong>Setor ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)</strong> atau{' '}
+                  <strong>+ Upload Bukti Data (HP/PC)</strong> untuk memulai proyek baru secara manual.
                 </p>
               </div>
             ) : (

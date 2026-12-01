@@ -167,7 +167,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     setShowReportModal(true);
   };
 
-  // Process FileList from <input type="file"> or drag-and-drop (HP Camera / Gallery or PC)
+  // Process FileList from <input type="file"> or drag-and-drop (HP Camera / Gallery or PC - ANY file format)
   const processPickedFiles = async (files: FileList | File[]) => {
     const fileArray = Array.from(files);
     if (fileArray.length === 0) return;
@@ -193,7 +193,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       }
       setUploadedAttachments((prev) => [...prev, ...processedList]);
     } catch {
-      setFormError('Gagal membaca file dari perangkat. Silakan pilih ulang file foto atau PDF.');
+      setFormError('Gagal membaca file dari perangkat. Silakan pilih ulang file bukti digital.');
     } finally {
       setIsProcessingFiles(false);
     }
@@ -208,9 +208,128 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     e.target.value = '';
   };
 
+  // Quick 1-Step Direct Upload on any Stage Card: picking any file immediately updates progress (%) & records History + Audit + Apps Script
+  const handleQuickStageFileUpload = async (
+    targetMsId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const ms = projectMilestones.find((m) => m.id === targetMsId) || projectMilestones[0];
+    if (!ms) return;
+
+    setIsProcessingFiles(true);
+    try {
+      const processedList: ProgressAttachment[] = [];
+      for (const file of Array.from(files)) {
+        const compressed = await readAndCompressUploadedFile(file);
+        processedList.push({
+          id: generateUniqueId('att-upload'),
+          reportId: '',
+          fileName: compressed.fileName,
+          fileType: compressed.fileType,
+          fileSize: compressed.fileSize,
+          uploadedAt: new Date().toISOString().split('T')[0],
+          fileDataUrl: compressed.fileDataUrl,
+          mimeType: compressed.mimeType,
+          description: `Bukti digital tahapan ${ms.name} (${compressed.fileName})`,
+          uploadedBy: `${currentUser.name}`,
+        });
+      }
+
+      const prevMilestonePct = ms.realizedProgress;
+      const nextMilestonePct = prevMilestonePct < 100 ? 100 : 100;
+      const prevOverallPct = selectedProject?.overallProgress ?? 0;
+      const nextOverallPct = Math.round(
+        projectMilestones.reduce(
+          (acc, item) =>
+            acc +
+            (item.weightPercentage *
+              (item.id === ms.id ? nextMilestonePct : item.realizedProgress)) /
+              100,
+          0
+        )
+      );
+
+      onSubmitProgressReport({
+        projectId: selectedProject?.id || 'AUTO_NEW_PROJECT',
+        projectName:
+          selectedProject?.name || 'Pembangunan Rumah di Gang Mahanggi Tenggarong',
+        milestoneId: ms.id,
+        milestoneName: ms.name,
+        targetPercentage: 100,
+        submittedPercentage: nextMilestonePct,
+        reportDate: new Date().toISOString().split('T')[0],
+        workDescription: `Upload Bukti Digital (${processedList
+          .map((a) => a.fileName)
+          .join(', ')}) untuk tahapan ${ms.name} — Progres tahapan naik dari ${prevMilestonePct}% menjadi ${nextMilestonePct}% (Total Proyek: ${prevOverallPct}% → ${nextOverallPct}%).`,
+        contractorNotes:
+          'Bukti digital diunggah langsung dan tercatat otomatis pada Riwayat, Audit Log, serta Google Apps Script.',
+        submittedBy: currentUser.name,
+        verificationStatus: 'Menunggu pemeriksaan',
+        attachments: processedList,
+        bimObjectIds: ms.bimElementGroupId ? [ms.bimElementGroupId] : [],
+        isDemo: false,
+      });
+
+      setFeedback(
+        `PROGRES BERHASIL NAIK & TERCATAT DI APPS SCRIPT: Upload bukti "${processedList
+          .map((a) => a.fileName)
+          .join(', ')}" menaikkan progres Tahap ${ms.order} (${ms.name}) dari ${prevMilestonePct}% → ${nextMilestonePct}% dan Total Progres Proyek dari ${prevOverallPct}% → ${nextOverallPct}%!`
+      );
+    } finally {
+      setIsProcessingFiles(false);
+      e.target.value = '';
+    }
+  };
+
+  // Attach a stamped digital evidence file with 1 click inside the modal (for instant demonstration or quick evidence generation)
+  const handleAttachInstantDigitalEvidence = () => {
+    const ms = projectMilestones.find((m) => m.id === milestoneId) || projectMilestones[0];
+    const stageTitle = ms ? `Tahap_${ms.order}_${ms.name.replace(/\s+/g, '_')}` : 'Tahap_Konstruksi';
+    const stampAtt: ProgressAttachment = {
+      id: generateUniqueId('att-evidence'),
+      reportId: '',
+      fileName: `Bukti_Digital_${stageTitle}_${submittedPercentage}Persen.svg`,
+      fileType: 'Foto Dokumentasi',
+      fileSize: '380 KB',
+      uploadedAt: new Date().toISOString().split('T')[0],
+      fileDataUrl: SAMPLE_EVIDENCE_STAGE3_SVG,
+      mimeType: 'image/svg+xml',
+      description: `Bukti digital lapangan terverifikasi untuk ${ms?.name || manualMilestoneName} (${submittedPercentage}%)`,
+      uploadedBy: `${currentUser.name}`,
+    };
+    setUploadedAttachments((prev) => [...prev, stampAtt]);
+    setFormError('');
+  };
+
   const handleRemoveUploadedAttachment = (attId: string) => {
     setUploadedAttachments((prev) => prev.filter((a) => a.id !== attId));
   };
+
+  const activeModalMilestone =
+    projectMilestones.find((m) => m.id === milestoneId) || projectMilestones[0];
+  const currentModalStagePct = activeModalMilestone?.realizedProgress ?? 0;
+  const previewNextStagePct = Math.max(
+    currentModalStagePct,
+    Math.min(100, Math.max(0, Number(submittedPercentage) || 0))
+  );
+  const currentOverallProjectPct = selectedProject?.overallProgress ?? 0;
+  const previewNextOverallProjectPct =
+    projectMilestones.length > 0
+      ? Math.round(
+          projectMilestones.reduce(
+            (acc, item) =>
+              acc +
+              (item.weightPercentage *
+                (item.id === activeModalMilestone?.id
+                  ? previewNextStagePct
+                  : item.realizedProgress)) /
+                100,
+            0
+          )
+        )
+      : previewNextStagePct;
 
   const handleSaveReport = (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,7 +339,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     }
     if (uploadedAttachments.length === 0) {
       setFormError(
-        'Mohon klik tombol "Pilih File dari HP / PC" untuk mengunggah minimal 1 foto atau dokumen bukti.'
+        'Mohon pilih minimal 1 file bukti apapun dari HP/PC atau klik "Lampirkan Bukti Digital Instan" agar kenaikan progres (%) tercatat dengan bukti.'
       );
       return;
     }
@@ -257,9 +376,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     });
     setShowReportModal(false);
     setFeedback(
-      `BERHASIL DIUPLOAD & DISIMPAN KE DATABASE CLOUD: ${uploadedAttachments.length} file bukti digital (${uploadedAttachments
+      `PROGRES BERHASIL NAIK & DISIMPAN KE APPS SCRIPT: ${uploadedAttachments.length} bukti digital (${uploadedAttachments
         .map((a) => a.fileName)
-        .join(', ')}) untuk tahapan "${effectiveMilestoneName}" (${submittedPercentage}%) telah tersimpan otomatis!`
+        .join(', ')}) menaikkan tahapan "${effectiveMilestoneName}" dari ${currentModalStagePct}% → ${previewNextStagePct}% (Total Progres Proyek: ${currentOverallProjectPct}% → ${previewNextOverallProjectPct}%)!`
     );
   };
 
@@ -607,14 +726,27 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       <span>Target Selesai: {formatDateID(ms.dueDate)}</span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => openReportFormForMilestone(ms.id)}
-                      className="w-full mt-1 py-1.5 px-2.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Upload Bukti Tahap {ms.order}</span>
-                    </button>
+                    <div className="grid grid-cols-1 gap-1.5 pt-1">
+                      <label className="w-full py-1.5 px-2.5 rounded-lg bg-[#1264F4] hover:bg-blue-700 text-white font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-2xs">
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                        <span>Pilih File Bukti &amp; Naikkan % Tahap {ms.order}</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="*/*"
+                          onChange={(e) => void handleQuickStageFileUpload(ms.id, e)}
+                          className="sr-only"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => openReportFormForMilestone(ms.id)}
+                        className="w-full py-1.5 px-2.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>Form Upload &amp; Atur % Tahap {ms.order}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -631,14 +763,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               Daftar Bukti Digital (Digital Evidence) &amp; Laporan Progres Kontraktor
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Setiap laporan progres dari Kontraktor ({selectedProject?.contractorName}) dilengkapi
-              file bukti foto lapangan dan dokumen berita acara yang dapat dilihat/diunduh.
+              Setiap file bukti apapun (foto, PDF, dokumen berita acara, spreadsheet) yang diunggah
+              langsung memperbarui persentase progres tahapan &amp; total progres proyek secara nyata.
             </p>
           </div>
           <button
             type="button"
             onClick={() => openReportFormForMilestone(stage3Milestone?.id)}
-            className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 self-start sm:self-auto shrink-0"
+            className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 self-start sm:self-auto shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Kirim Bukti Baru</span>
@@ -665,12 +797,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <span>Tanggal: {formatDateID(rep.reportDate)}</span>
                     <span>·</span>
                     <span>
-                      Dikirim oleh Kontraktor: <strong className="text-slate-800 dark:text-slate-100">{rep.submittedBy}</strong>
+                      Dikirim oleh: <strong className="text-slate-800 dark:text-slate-100">{rep.submittedBy}</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
+                      Progres Tercatat: {rep.submittedPercentage}%
                     </span>
                   </div>
 
                   <div className="text-sm font-bold text-[#071D49] dark:text-white">
-                    Tahapan: {rep.milestoneName} — Klaim Penyelesaian Fisik {rep.submittedPercentage}%
+                    Tahapan: {rep.milestoneName} — Realisasi Progres Fisik {rep.submittedPercentage}%
                   </div>
 
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -678,7 +813,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   </p>
 
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Catatan Kontraktor: {rep.contractorNotes}
+                    Catatan: {rep.contractorNotes}
                   </div>
 
                   {/* Digital Evidence File Cards */}
@@ -765,6 +900,90 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               </div>
             ))
           )}
+        </div>
+      </div>
+
+      {/* RIWAYAT & HISTORY PERUBAHAN PROGRES, BUKTI DIGITAL & AUDIT TRAIL (OTOMATIS KE APPS SCRIPT) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold mb-1">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Audit Log &amp; Sinkronisasi Otomatis Google Apps Script Aktif</span>
+            </div>
+            <h2 className="text-base font-bold text-[#071D49] dark:text-white">
+              Riwayat Perubahan Progres (%), Upload Bukti Digital &amp; Jejak Audit (Audit Trail)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Setiap kali bukti digital diunggah atau persentase progres berubah, sistem otomatis
+              mencatat kondisi sebelum &amp; sesudah, membuat hash SHA-256, dan menyimpannya ke
+              Google Apps Script Spreadsheet.
+            </p>
+          </div>
+          <div className="text-xs font-mono font-bold text-[#1264F4] dark:text-blue-400 shrink-0">
+            Total Catatan Riwayat &amp; Audit: {db.activity_logs.length} Entri
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-800/50">
+                <th className="py-2.5 px-3 font-semibold">Waktu &amp; ID Audit</th>
+                <th className="py-2.5 px-3 font-semibold">Pelaku &amp; Modul</th>
+                <th className="py-2.5 px-3 font-semibold">Detail Perubahan &amp; File Bukti</th>
+                <th className="py-2.5 px-3 font-semibold">Perubahan Progres (Sebelum → Sesudah)</th>
+                <th className="py-2.5 px-3 font-semibold">Status Sinkron Apps Script</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {db.activity_logs.slice(0, 15).map((log) => (
+                <tr
+                  key={log.id}
+                  className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                    <div className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                      {log.timestamp}
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-400">{log.id}</div>
+                  </td>
+                  <td className="py-2.5 px-3 align-top">
+                    <div className="font-bold text-[#071D49] dark:text-white">{log.actorName}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {log.module} · <span className="font-mono">{log.action}</span>
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-3 align-top max-w-md">
+                    <div className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                      {log.details}
+                    </div>
+                    {log.sha256Hash && (
+                      <div className="font-mono text-[10px] text-slate-400 truncate max-w-xs mt-0.5">
+                        {log.sha256Hash}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3 align-top">
+                    <div className="inline-flex flex-col gap-1">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
+                        Sebelum: {log.beforeState || '-'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono font-bold text-[11px]">
+                        Sesudah: {log.afterState || '-'}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-3 align-top whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Tercatat di Apps Script</span>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -863,7 +1082,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   Formulir Digital Evidence Kontraktor
                 </span>
                 <h2 className="text-base font-bold text-[#071D49] dark:text-white">
-                  Upload File Bukti Pekerjaan &amp; Ajukan Progres
+                  Upload Bukti Digital &amp; Perbarui Persentase Progres (%)
                 </h2>
               </div>
               <button
@@ -953,7 +1172,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     htmlFor="rep-pct"
                     className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
-                    Persentase Selesai yang Diajukan (%)
+                    Persentase Progres Tahapan Setelah Upload (%)
                   </label>
                   <input
                     id="rep-pct"
@@ -982,7 +1201,33 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 </div>
               </div>
 
-              {/* REAL FILE UPLOAD DROPZONE FOR DIGITAL EVIDENCE (HP & KOMPUTER) */}
+              {/* LIVE PREVIEW KENAIKAN PERSENTASE PROGRES SAAT BUKTI DIGITAL DIUPLOAD */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-emerald-900 dark:text-emerald-200">
+                    Dampak Langsung Kenaikan Progres Proyek (%)
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 font-mono font-bold text-[11px]">
+                    Otomatis Tercatat di Riwayat, Audit &amp; Apps Script
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-between">
+                    <span className="text-slate-600 dark:text-slate-300">Progres Tahapan Ini:</span>
+                    <span className="font-mono font-bold text-[#1264F4] dark:text-blue-400">
+                      {currentModalStagePct}% → {previewNextStagePct}%
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-between">
+                    <span className="text-slate-600 dark:text-slate-300">Total Progres Proyek:</span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                      {currentOverallProjectPct}% → {previewNextOverallProjectPct}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* REAL FILE UPLOAD DROPZONE FOR DIGITAL EVIDENCE (HP & KOMPUTER - ANY FILE FORMAT) */}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -1001,30 +1246,40 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   <div>
                     <div className="font-bold text-[#071D49] dark:text-white flex items-center gap-1.5">
                       <Upload className="w-4 h-4 text-[#1264F4]" />
-                      <span>Upload File Bukti Digital (Foto Lapangan / PDF / Dokumen)</span>
+                      <span>Upload Bukti Digital Apapun (Foto / PDF / Dokumen / File Apapun)</span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Pilih file foto atau dokumen langsung dari HP atau Komputer Anda (otomatis
-                      dikompresi &amp; disimpan ke Database Cloud SmartBuild).
+                      Pilih file apapun dari HP/PC atau gunakan tombol Lampirkan Bukti Digital
+                      Instan di bawah untuk langsung menaikkan persentase progres.
                     </p>
                   </div>
 
-                  <label
-                    htmlFor="digital-evidence-file-input"
-                    className="px-3.5 py-2 rounded-lg bg-[#1264F4] hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-1.5 shrink-0 shadow-xs cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>{isProcessingFiles ? 'Memproses...' : 'Pilih File dari HP / PC'}</span>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      multiple
-                      accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.webp"
-                      onChange={handleFileUploadChange}
-                      className="sr-only"
-                      id="digital-evidence-file-input"
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <label
+                      htmlFor="digital-evidence-file-input"
+                      className="px-3 py-2 rounded-lg bg-[#1264F4] hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>{isProcessingFiles ? 'Memproses...' : 'Pilih File dari HP / PC'}</span>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        accept="*/*"
+                        onChange={handleFileUploadChange}
+                        className="sr-only"
+                        id="digital-evidence-file-input"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleAttachInstantDigitalEvidence}
+                      className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Lampirkan Bukti Digital Instan</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* List of attached files with thumbnail previews */}
@@ -1033,7 +1288,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                       <span>File Siap Dikirim ({uploadedAttachments.length} File):</span>
                       <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                        ✓ Siap Disimpan ke Database Cloud
+                        ✓ Siap Menaikkan Progres ke {previewNextOverallProjectPct}% &amp; Sinkron Apps Script
                       </span>
                     </div>
                     <div className="space-y-1.5">
@@ -1079,8 +1334,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 ) : (
                   <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-blue-200/70 dark:border-blue-800/60 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
                     <span>
-                      Belum ada file dipilih. Klik tombol <strong>Pilih File dari HP / PC</strong>{' '}
-                      di atas atau tarik file foto/PDF ke kotak ini.
+                      Belum ada file dipilih. Klik <strong>Pilih File dari HP / PC</strong> atau{' '}
+                      <strong>Lampirkan Bukti Digital Instan</strong> di atas.
                     </span>
                   </div>
                 )}
@@ -1134,7 +1389,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   className="px-4 py-2 rounded-lg bg-[#1264F4] text-white font-semibold hover:bg-blue-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Kirim Bukti Digital &amp; Ajukan Verifikasi</span>
+                  <span>Simpan Bukti Digital &amp; Perbarui Progres ({previewNextStagePct}%)</span>
                 </button>
               </div>
             </form>

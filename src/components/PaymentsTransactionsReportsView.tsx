@@ -117,8 +117,11 @@ export const PaymentsAndSmartContractView: React.FC<PaymentsAndSmartContractView
             Manajemen Pembayaran Termin &amp; Smart Contract Escrow
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Karena metode Xendit &amp; Midtrans belum aktif langsung, setoran dana ditahan (Escrow)
-            dialihkan ke <strong>Pihak Penengah: PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976)</strong> sebagai patokan resmi penahanan &amp; pencairan termin.
+            Setoran dana ditahan (Escrow) disetorkan langsung ke{' '}
+            <strong>
+              Pihak Penengah: PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rekening: 0115259976)
+            </strong>{' '}
+            sebagai patokan resmi penahanan &amp; pencairan termin.
           </p>
         </div>
 
