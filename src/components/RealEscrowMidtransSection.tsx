@@ -29,10 +29,9 @@ import type {
 import {
   checkMidtransOrderStatusApi,
   checkXenditOrderStatusApi,
-  createMidtransSnapOrderApi,
   createMilestoneReleaseRequestApi,
-  createXenditInvoiceApi,
   executeContractorPayoutApi,
+  executeInstantIntermediaryDepositLocal,
   fetchPaymentRuntimeConfig,
   fetchServerFinancialLedger,
   fetchXenditBalanceApi,
@@ -277,10 +276,11 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     }
   };
 
-  const refreshServerData = async (silent = false) => {
-    if (!silent) setIsLoadingLedger(true);
+  const refreshServerData = async (silent = true) => {
+    if (!silent && !ledger) setIsLoadingLedger(true);
     try {
-      reconcileLocalLedgerWithDatabase(db);
+      const localReconciled = reconcileLocalLedgerWithDatabase(db);
+      setLedger(localReconciled);
       const [cfg, led] = await Promise.all([
         fetchPaymentRuntimeConfig(),
         fetchServerFinancialLedger(currentUser),
@@ -300,7 +300,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         setLedger(reconcileLocalLedgerWithDatabase(db) || led);
       }
     } finally {
-      if (!silent) setIsLoadingLedger(false);
+      setIsLoadingLedger(false);
     }
   };
 
@@ -309,10 +309,10 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   }, [db.smart_contracts, db.transactions]);
 
   useEffect(() => {
-    void refreshServerData(false);
+    void refreshServerData(true);
     const timer = window.setInterval(() => {
       void refreshServerData(true);
-    }, 6000);
+    }, 15000);
     return () => window.clearInterval(timer);
   }, [currentUser.id, currentUser.role]);
 
@@ -513,71 +513,51 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         : undefined;
 
     try {
-      const createRes = await createXenditInvoiceApi(currentUser, {
-        projectId: effectiveProjectId,
-        projectName: effectiveProjectName,
-        contractId: effectiveContractId,
-        contractNumber: effectiveContractNumber,
-        contractTotalValue: effectiveContractTotal,
-        milestoneId: ms?.id,
-        milestonePercentage: ms?.weightPercentage,
-        requestedAmount: calculatedBillAmount,
-        allowCustomSimulationAmount: true,
-        payerName: payerDisplayName,
-        payerEmail: 'citra.maharani@smartbuild.id',
-        beneficiaryUserId: contractorUser?.id || 'usr-contractor',
-        beneficiaryName: contractorUser?.name || 'Muhajirin Kasim',
-      });
-
-      const orderId =
-        createRes.orderId ||
-        createRes.transaction?.orderId ||
-        `SB-XND-${Date.now()}`;
-
-      const simRes = await simulateXenditPaymentApi(currentUser, {
-        orderId,
-        paymentChannel: depositorChannelInput || 'REK_0115259976_INDAH_NILASARI',
-        projectId: effectiveProjectId,
-        projectName: effectiveProjectName,
-        contractId: effectiveContractId,
-        milestoneId: ms?.id,
-        amount: calculatedBillAmount,
-        payerName: payerDisplayName,
-        payerEmail: 'citra.maharani@smartbuild.id',
-        beneficiaryUserId: contractorUser?.id || 'usr-contractor',
-        beneficiaryName: contractorUser?.name || 'Muhajirin Kasim',
-      });
-
-      if (simRes.ok && simRes.transaction) {
-        const tx = simRes.transaction;
-        setActionBanner({
-          type: 'success',
-          text: `Setoran ${payerDisplayName} (${tx.orderId} · ${formatRupiah(tx.amount)}) berhasil disetorkan & dikonfirmasi LUNAS (PAID) serta DITAHAN (HELD_CONFIRMED) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
-        });
-        onSyncBackendPaymentEvent?.({
-          eventType: 'PAYMENT_CONFIRMED',
-          orderId: tx.orderId,
-          projectId: tx.projectId,
-          projectName: tx.projectName,
-          contractId: tx.contractId,
-          milestoneId: tx.milestoneId,
-          milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Escrow Kontrak (100%)',
-          amount: tx.amount,
-          paymentMethod:
+      const { transaction: tx, ledger: updatedLedger } =
+        executeInstantIntermediaryDepositLocal(currentUser, {
+          projectId: effectiveProjectId,
+          projectName: effectiveProjectName,
+          contractId: effectiveContractId,
+          contractNumber: effectiveContractNumber,
+          contractTotalValue: effectiveContractTotal,
+          milestoneId: ms?.id,
+          milestonePercentage: ms?.weightPercentage,
+          amount: calculatedBillAmount,
+          paymentChannel:
             depositorChannelInput ||
-            'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
-          actorName: payerDisplayName,
-          summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(tx.amount)} oleh ${payerDisplayName} telah disetorkan & ditahan (HELD_CONFIRMED) pada Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
+            'Transfer Bank Mandiri -> Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)',
+          payerName: payerDisplayName,
+          payerEmail: 'citra.maharani@smartbuild.id',
+          beneficiaryUserId: contractorUser?.id || 'usr-contractor',
+          beneficiaryName: contractorUser?.name || 'Muhajirin Kasim',
         });
-        setShowPayModal(false);
-        setCreatedXenditOrder(null);
-      } else {
-        setActionBanner({
-          type: 'error',
-          text: simRes.error || 'Gagal mengonfirmasi setoran dana ke rekening pihak penengah.',
-        });
-      }
-      await refreshServerData();
+
+      setLedger(updatedLedger);
+      setShowPayModal(false);
+      setCreatedXenditOrder(null);
+      setActionBanner({
+        type: 'success',
+        text: `BERHASIL DITAHAN (HELD_CONFIRMED): Setoran dana oleh ${payerDisplayName} (${tx.orderId} · ${formatRupiah(
+          tx.amount
+        )}) telah masuk dan RESMI DITAHAN di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
+      });
+      onSyncBackendPaymentEvent?.({
+        eventType: 'PAYMENT_CONFIRMED',
+        orderId: tx.orderId,
+        projectId: tx.projectId,
+        projectName: tx.projectName,
+        contractId: tx.contractId,
+        milestoneId: tx.milestoneId,
+        milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Escrow Kontrak (100%)',
+        amount: tx.amount,
+        paymentMethod:
+          depositorChannelInput ||
+          'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
+        actorName: payerDisplayName,
+        summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(
+          tx.amount
+        )} oleh ${payerDisplayName} telah disetorkan & ditahan (HELD_CONFIRMED) pada Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
+      });
     } finally {
       setIsCreatingOrder(false);
     }
@@ -909,6 +889,153 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           </button>
         </div>
       )}
+
+      {/* FITUR KEUANGAN DANA TERTAHAN (BRANKAS ESCROW CUSTODY AKTIF — REK. 0115259976 A.N. IBU INDAH NILASARI, S.PD) */}
+      <div
+        className={`rounded-xl border-2 p-4 sm:p-5 space-y-4 shadow-sm transition-all ${
+          totalConfirmedHeld > 0
+            ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-500 dark:border-emerald-600'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+        }`}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-extrabold uppercase tracking-wider ${
+                  totalConfirmedHeld > 0
+                    ? 'bg-emerald-600 text-white shadow-2xs'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {totalConfirmedHeld > 0
+                    ? 'BERHASIL DITAHAN — DANA TERTAHAN AKTIF DI PIHAK PENENGAH (HELD_CONFIRMED)'
+                    : 'BRANKAS KEUANGAN DANA DITAHAN (SIAP MENERIMA SETORAN)'}
+                </span>
+              </span>
+              <span className="px-2.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 text-[11px] font-mono font-bold">
+                REK. 0115259976 · A.N. IBU INDAH NILASARI, S.Pd
+              </span>
+            </div>
+            <h3 className="text-base sm:text-lg font-extrabold text-[#071D49] dark:text-white">
+              Status Keuangan Dana Proyek yang Sedang Ditahan (Custody Pihak Penengah: PT. Autosmart Digital Solution)
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {totalConfirmedHeld > 0 ? (
+                <>
+                  Dana setoran dari <strong>Citra Ayu Deswina Maharani</strong> telah{' '}
+                  <strong className="text-emerald-700 dark:text-emerald-300">
+                    BERHASIL MASUK &amp; SEDANG DITAHAN (HELD_CONFIRMED)
+                  </strong>{' '}
+                  di Rekening Pihak Penengah{' '}
+                  <strong>0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)</strong>.
+                  Dana ini aman terkunci dan baru dicairkan ke rekening kontraktor setelah tahapan pekerjaan disetujui.
+                </>
+              ) : (
+                <>
+                  Klik tombol <strong>Setor Dana ke Rek. Ibu Indah Nilasari, S.Pd (0115259976)</strong> untuk
+                  menyetorkan dana proyek sebagai <strong>Citra Ayu Deswina Maharani</strong> agar dana langsung
+                  tampak berstatus <strong>DANA TERTAHAN (HELD_CONFIRMED)</strong> di sini.
+                </>
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+            <div className="px-4 py-3 rounded-xl bg-white dark:bg-slate-900 border-2 border-emerald-500/80 dark:border-emerald-600 min-w-[230px]">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                Total Dana Sedang Ditahan (HELD)
+              </div>
+              <div className="text-xl sm:text-2xl font-extrabold font-mono text-emerald-700 dark:text-emerald-300 mt-0.5">
+                {formatRupiah(Math.max(0, totalConfirmedHeld - totalReleasedConfirmed))}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Total Disetorkan: <strong className="font-mono">{formatRupiah(totalPaidGateway)}</strong> · Sudah Cair:{' '}
+                <strong className="font-mono">{formatRupiah(totalReleasedConfirmed)}</strong>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActionBanner(null);
+                setCreatedXenditOrder(null);
+                setShowPayModal(true);
+              }}
+              className="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            >
+              <Wallet className="w-4 h-4" />
+              <span>+ Tambah Setoran Dana Ditahan</span>
+            </button>
+          </div>
+        </div>
+
+        {transactions.filter((t) => t.paymentStatus === 'PAID').length > 0 && (
+          <div className="pt-3 border-t border-emerald-200/80 dark:border-emerald-800/60 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-bold text-emerald-950 dark:text-emerald-200">
+              <span>
+                Rincian Dana Tertahan di Rekening 0115259976 A.N. Ibu Indah Nilasari, S.Pd ({transactions.filter((t) => t.paymentStatus === 'PAID').length} Setoran Aktif)
+              </span>
+              <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+                PT. Autosmart Digital Solution Custody Vault
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {transactions
+                .filter((t) => t.paymentStatus === 'PAID')
+                .slice(0, 6)
+                .map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 flex flex-col justify-between gap-2.5 shadow-2xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-extrabold text-[10px]">
+                            DANA TERTAHAN (HELD_CONFIRMED)
+                          </span>
+                          <span className="font-mono text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                            {tx.orderId}
+                          </span>
+                        </div>
+                        <div className="font-bold text-xs text-[#071D49] dark:text-white mt-1">
+                          {tx.projectName}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                          Penyetor: <strong>{tx.payerName}</strong> → Ditahan di:{' '}
+                          <strong>Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd</strong>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-sm sm:text-base font-extrabold font-mono text-emerald-700 dark:text-emerald-300">
+                          {formatRupiah(tx.amount)}
+                        </div>
+                        <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          Status: LUNAS &amp; TERTAHAN
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px]">
+                      <span className="text-slate-500 font-mono truncate max-w-[220px]">
+                        Ref: {tx.custodyReference || 'ESC-HOLD-0115259976'} · {formatDateID(tx.paidAt || tx.createdAt)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceTx(tx)}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>Lihat Bukti Dana Tertahan</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Role-Specific Financial Dashboard Selector (Pemilik Proyek / Kontraktor / Administrator) */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs">

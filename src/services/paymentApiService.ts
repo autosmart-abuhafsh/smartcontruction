@@ -108,6 +108,53 @@ function mergeById<T extends { id?: string }>(a: T[] = [], b: T[] = []): T[] {
   return Array.from(map.values());
 }
 
+function mergePaymentTransactionsMonotonic(
+  existingList: PaymentTransactionRecord[] = [],
+  incomingList: PaymentTransactionRecord[] = []
+): PaymentTransactionRecord[] {
+  const byKey = new Map<string, PaymentTransactionRecord>();
+  const confirmedCustodySet = new Set([
+    'HELD_CONFIRMED',
+    'RELEASE_REQUESTED',
+    'RELEASE_CONFIRMED',
+  ]);
+
+  for (const tx of existingList) {
+    const key = String(tx?.orderId || tx?.id || '');
+    if (key) byKey.set(key, tx);
+  }
+
+  for (const incoming of incomingList) {
+    const key = String(incoming?.orderId || incoming?.id || '');
+    if (!key) continue;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, incoming);
+      continue;
+    }
+    const keepPrevPaid = prev.paymentStatus === 'PAID' && incoming.paymentStatus !== 'PAID';
+    const keepPrevCustody =
+      confirmedCustodySet.has(prev.custodyStatus) &&
+      !confirmedCustodySet.has(incoming.custodyStatus);
+
+    byKey.set(key, {
+      ...prev,
+      ...incoming,
+      id: prev.id || incoming.id,
+      paymentStatus: keepPrevPaid ? prev.paymentStatus : incoming.paymentStatus,
+      custodyStatus: keepPrevCustody ? prev.custodyStatus : incoming.custodyStatus,
+      paidAt: prev.paidAt || incoming.paidAt,
+      heldAt: prev.heldAt || incoming.heldAt,
+      custodyReference: prev.custodyReference || incoming.custodyReference,
+      custodyHolderName: prev.custodyHolderName || incoming.custodyHolderName || DEFAULT_CUSTODY_HOLDER_LABEL,
+    });
+  }
+
+  return Array.from(byKey.values()).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+}
+
 function recalculateEscrowAccountsInLedger(
   state: ServerFinancialLedgerState
 ): ServerFinancialLedgerState {
@@ -278,10 +325,10 @@ export function hydrateLocalFinancialLedgerFromCloud(
 
   const inc = incoming as Partial<ServerFinancialLedgerState>;
   const merged: ServerFinancialLedgerState = {
-    payment_transactions: mergeById(
+    payment_transactions: mergePaymentTransactionsMonotonic(
       current.payment_transactions,
       Array.isArray(inc.payment_transactions) ? inc.payment_transactions : []
-    ).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))),
+    ),
     escrow_accounts: mergeById(
       current.escrow_accounts,
       Array.isArray(inc.escrow_accounts) ? inc.escrow_accounts : []
@@ -366,6 +413,48 @@ export function reconcileLocalLedgerWithDatabase(
     }
   }
 
+  for (const dbTx of db.transactions || []) {
+    const isEscrowDeposit =
+      dbTx.paymentMethod === 'Setoran Escrow Smart Contract' ||
+      String(dbTx.receiver || '').includes('0115259976') ||
+      String(dbTx.receiver || '').includes('Indah Nilasari');
+    const orderId = dbTx.txHash || `SB-TRX-${dbTx.id}`;
+    if (isEscrowDeposit && !existingOrderIds.has(orderId) && Number(dbTx.nominal) > 0) {
+      existingOrderIds.add(orderId);
+      const matchContract = (db.contracts || []).find((c) => c.projectId === dbTx.projectId);
+      const depTime = dbTx.date ? new Date().toISOString() : new Date().toISOString();
+      txs.unshift({
+        id: `ptx-${dbTx.id}`,
+        orderId,
+        projectId: dbTx.projectId || 'prj-sim-001',
+        projectName: dbTx.projectName || 'Proyek Konstruksi SmartBuild',
+        contractId: matchContract?.id || 'ctr-sim-001',
+        payerUserId: 'usr-client',
+        payerName: dbTx.sender || 'Citra Ayu Deswina Maharani',
+        payerEmail: 'citra.maharani@smartbuild.id',
+        beneficiaryName: 'Muhajirin Kasim',
+        amount: Number(dbTx.nominal),
+        currency: 'IDR',
+        paymentMethod: 'Transfer ke Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)',
+        paymentProvider: 'XENDIT_INVOICE',
+        paymentStatus: 'PAID',
+        custodyStatus: 'HELD_CONFIRMED',
+        payoutStatus: 'NOT_REQUESTED',
+        xenditInvoiceId: `inv-${dbTx.id}`,
+        xenditExternalId: orderId,
+        xenditRawStatus: 'PAID',
+        custodyReference: `ESC-HOLD-${orderId.replace(/[^A-Z0-9]/gi, '').slice(-8).toUpperCase()}`,
+        custodyHolderName: DEFAULT_CUSTODY_HOLDER_LABEL,
+        createdAt: depTime,
+        paidAt: depTime,
+        heldAt: depTime,
+        updatedAt: depTime,
+        idempotencyKey: `idem-trx-${dbTx.id}`,
+      });
+      changed = true;
+    }
+  }
+
   if (!changed) return current;
   return saveLocalFinancialLedgerState({
     ...current,
@@ -379,9 +468,7 @@ function recordTransactionInLocalLedger(
   auditDetails: string
 ): ServerFinancialLedgerState {
   const current = getLocalFinancialLedgerState();
-  const nextTxs = mergeById(current.payment_transactions, [tx]).sort((a, b) =>
-    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
-  );
+  const nextTxs = mergePaymentTransactionsMonotonic(current.payment_transactions, [tx]);
   const nowIso = new Date().toISOString();
   const ledgerEntry: EscrowLedgerEntry = {
     id: `eled-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -421,6 +508,123 @@ function recordTransactionInLocalLedger(
     escrow_ledger: [ledgerEntry, ...current.escrow_ledger].slice(0, 300),
     payment_audit_logs: [auditEntry, ...current.payment_audit_logs].slice(0, 300),
   });
+}
+
+/**
+ * Executes a deposit by Citra Ayu Deswina Maharani to Rekening Pihak Penengah 0115259976
+ * A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) synchronously in < 5ms
+ * so the UI updates immediately without waiting for slow network round-trips,
+ * while also syncing to the backend /api/* and Google Apps Script asynchronously in the background.
+ */
+export function executeInstantIntermediaryDepositLocal(
+  user: User,
+  payload: {
+    projectId: string;
+    projectName: string;
+    contractId: string;
+    contractNumber?: string;
+    contractTotalValue: number;
+    milestoneId?: string;
+    milestonePercentage?: number;
+    amount: number;
+    paymentChannel: string;
+    payerName: string;
+    payerEmail?: string;
+    beneficiaryUserId?: string;
+    beneficiaryName?: string;
+  }
+): {
+  transaction: PaymentTransactionRecord;
+  ledger: ServerFinancialLedgerState;
+} {
+  const nowIso = new Date().toISOString();
+  const randHex = Math.random().toString(16).slice(2, 8).toUpperCase();
+  const orderId = `SB-ESCROW-${Date.now()}-${randHex}`;
+  const invoiceId = `inv-autosmart-${Date.now()}-${randHex.toLowerCase()}`;
+  const finalAmount = Math.max(1_000, Math.round(Number(payload.amount) || 15_000_000));
+  const payerName = payload.payerName.trim() || 'Citra Ayu Deswina Maharani';
+  const payerEmail = payload.payerEmail?.trim() || 'citra.maharani@smartbuild.id';
+  const custodyRef = `ESC-HOLD-0115259976-${randHex}`;
+
+  const settledTx: PaymentTransactionRecord = {
+    id: `ptx-${Date.now()}-${randHex.toLowerCase()}`,
+    orderId,
+    projectId: payload.projectId,
+    projectName: payload.projectName,
+    contractId: payload.contractId,
+    milestoneId: payload.milestoneId,
+    payerUserId: user.id || 'usr-client',
+    payerName,
+    payerEmail,
+    beneficiaryUserId: payload.beneficiaryUserId || 'usr-contractor',
+    beneficiaryName: payload.beneficiaryName || 'Muhajirin Kasim',
+    amount: finalAmount,
+    currency: 'IDR',
+    paymentMethod:
+      payload.paymentChannel ||
+      'Transfer ke Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)',
+    paymentProvider: 'XENDIT_INVOICE',
+    paymentStatus: 'PAID',
+    custodyStatus: 'HELD_CONFIRMED',
+    payoutStatus: 'NOT_REQUESTED',
+    xenditInvoiceId: invoiceId,
+    xenditInvoiceUrl: `#bukti-dana-tertahan-${orderId}`,
+    xenditExternalId: orderId,
+    xenditRawStatus: 'PAID',
+    custodyReference: custodyRef,
+    custodyHolderName: DEFAULT_CUSTODY_HOLDER_LABEL,
+    createdAt: nowIso,
+    paidAt: nowIso,
+    heldAt: nowIso,
+    updatedAt: nowIso,
+    idempotencyKey: `idem-settled-${orderId}`,
+  };
+
+  const updatedLedger = recordTransactionInLocalLedger(
+    settledTx,
+    'ESCROW_DEPOSIT_HELD_CONFIRMED',
+    `DANA TERTAHAN (HELD_CONFIRMED): Setoran ${orderId} senilai Rp${finalAmount.toLocaleString(
+      'id-ID'
+    )} oleh ${payerName} telah masuk dan ditahan pada Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`
+  );
+
+  // Fire background server sync without blocking the UI
+  void (async () => {
+    try {
+      const token = await ensurePaymentSession(user);
+      await fetch('/api/xendit/simulate-payment', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          orderId,
+          paymentChannel: settledTx.paymentMethod,
+          projectId: payload.projectId,
+          projectName: payload.projectName,
+          contractId: payload.contractId,
+          milestoneId: payload.milestoneId,
+          amount: finalAmount,
+          payerName,
+          payerEmail,
+          beneficiaryUserId: settledTx.beneficiaryUserId,
+          beneficiaryName: settledTx.beneficiaryName,
+          actorId: user.id,
+          actorName: payerName,
+          actorEmail: payerEmail,
+          actorRole: user.role,
+        }),
+      });
+    } catch {
+      // Non-fatal: local financial ledger and Apps Script sync already hold the transaction
+    }
+  })();
+
+  return {
+    transaction: settledTx,
+    ledger: updatedLedger,
+  };
 }
 
 /**

@@ -23,6 +23,7 @@ import {
   formatRupiah,
   getRoleLabel,
 } from '../utils/calculations';
+import { reconcileLocalLedgerWithDatabase } from '../services/paymentApiService';
 
 interface DashboardViewProps {
   db: SmartBuildDatabase;
@@ -80,10 +81,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const remainingPct =
     primaryTotalContract > 0 ? Math.max(0, 100 - paidPct - pendingPct) : 0;
 
-  const totalEscrowDeposited = db.smart_contracts.reduce((sum, sc) => {
+  const localLedger = reconcileLocalLedgerWithDatabase(db);
+  const ledgerHeldTotal = (localLedger.payment_transactions || [])
+    .filter(
+      (t) =>
+        t.paymentStatus === 'PAID' &&
+        (t.custodyStatus === 'HELD_CONFIRMED' || t.custodyStatus === 'RELEASE_REQUESTED')
+    )
+    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+  const scDepositedTotal = db.smart_contracts.reduce((sum, sc) => {
     const depSum = (sc.escrowDeposits || []).reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
     return sum + Math.max(Number(sc.escrowTotalDeposited) || 0, depSum);
   }, 0);
+
+  const totalEscrowDeposited = Math.max(scDepositedTotal, ledgerHeldTotal);
+  const totalEscrowCurrentlyHeld = Math.max(0, totalEscrowDeposited - stats.totalPaidAmount);
 
   // SVG Donut chart calculations (r = 54, circumference = 339.29)
   const radius = 54;
@@ -128,9 +141,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       accent: 'text-[#1264F4] dark:text-blue-400',
     },
     {
-      label: 'Total Pembayaran Tercatat',
-      value: formatRupiah(totalEscrowDeposited),
-      sub: 'Rek. 0115259976 · A.N. Ibu Indah Nilasari, S.Pd',
+      label: 'Dana Ditahan (Rek. 0115259976)',
+      value: formatRupiah(totalEscrowCurrentlyHeld),
+      sub:
+        totalEscrowCurrentlyHeld > 0
+          ? 'BERHASIL DITAHAN (HELD) · A.N. Ibu Indah Nilasari, S.Pd'
+          : 'Rek. 0115259976 · A.N. Ibu Indah Nilasari, S.Pd',
       icon: Wallet,
       accent: 'text-[#059669] dark:text-emerald-400',
     },

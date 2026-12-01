@@ -92,12 +92,21 @@ export function resolveInitialAppsScriptConfig(savedRaw: string | null): AppsScr
 
   if (savedRaw) {
     try {
-      const parsed = JSON.parse(savedRaw) as Partial<AppsScriptConfig>;
+      const parsed = JSON.parse(savedRaw) as Partial<AppsScriptConfig> & {
+        isManualOverride?: boolean;
+      };
       const savedUrl = (parsed.webAppUrl || '').trim();
-      const effectiveUrl = isValidAppsScriptUrl(savedUrl) ? savedUrl : envInfo.url;
+      const preferEnvUrl =
+        isValidAppsScriptUrl(envInfo.url) &&
+        (!isValidAppsScriptUrl(savedUrl) || !parsed.isManualOverride);
+      const effectiveUrl = preferEnvUrl
+        ? envInfo.url
+        : isValidAppsScriptUrl(savedUrl)
+          ? savedUrl
+          : envInfo.url;
       const hasValidUrl = isValidAppsScriptUrl(effectiveUrl);
 
-      if (envInfo.url && !isValidAppsScriptUrl(savedUrl)) {
+      if (preferEnvUrl) {
         return {
           ...DEFAULT_APPS_SCRIPT_CONFIG,
           ...parsed,
@@ -105,8 +114,8 @@ export function resolveInitialAppsScriptConfig(savedRaw: string | null): AppsScr
           autoSync: parsed.autoSync ?? envAutoSync,
           connectionStatus: 'connected',
           isFromEnv: true,
-          envVarName: envInfo.varName,
-          lastMessage: 'Terhubung otomatis ke Server Database Cloud SmartBuild.',
+          envVarName: envInfo.varName || 'VITE_APPS_SCRIPT_URL',
+          lastMessage: 'Terhubung otomatis ke Server Database Cloud SmartBuild (Vercel Environment).',
         };
       }
 
@@ -382,7 +391,41 @@ export function mergeSmartBuildDatabases(
     smart_contracts: mergeRecordListById(
       localDb.smart_contracts || [],
       Array.isArray(remoteDb.smart_contracts) ? remoteDb.smart_contracts : []
-    ),
+    ).map((mergedSc) => {
+      const localSc = (localDb.smart_contracts || []).find((s) => s.id === mergedSc.id);
+      const remoteSc = (Array.isArray(remoteDb.smart_contracts) ? remoteDb.smart_contracts : []).find(
+        (s) => s.id === mergedSc.id
+      );
+      const localDeps = Array.isArray(localSc?.escrowDeposits) ? localSc!.escrowDeposits! : [];
+      const remoteDeps = Array.isArray(remoteSc?.escrowDeposits) ? remoteSc!.escrowDeposits! : [];
+      const mergedDeps = mergeRecordListById(localDeps, remoteDeps);
+      const sumOfDeps = mergedDeps.reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+      const totalDeposited = Math.max(
+        Number(localSc?.escrowTotalDeposited || 0),
+        Number(remoteSc?.escrowTotalDeposited || 0),
+        sumOfDeps
+      );
+      const totalReleased = Math.max(
+        Number(localSc?.escrowReleasedAmount || 0),
+        Number(remoteSc?.escrowReleasedAmount || 0)
+      );
+      const lockedBalance = Math.max(
+        0,
+        totalDeposited - totalReleased,
+        Number(localSc?.escrowLockedBalance || 0),
+        Number(remoteSc?.escrowLockedBalance || 0)
+      );
+      const localLogs = Array.isArray(localSc?.executionLogs) ? localSc!.executionLogs : [];
+      const remoteLogs = Array.isArray(remoteSc?.executionLogs) ? remoteSc!.executionLogs : [];
+      return {
+        ...mergedSc,
+        escrowDeposits: mergedDeps,
+        escrowTotalDeposited: totalDeposited,
+        escrowReleasedAmount: totalReleased,
+        escrowLockedBalance: lockedBalance,
+        executionLogs: mergeRecordListById(localLogs, remoteLogs),
+      };
+    }),
     payment_schedules: mergeRecordListById(
       localDb.payment_schedules || [],
       Array.isArray(remoteDb.payment_schedules) ? remoteDb.payment_schedules : []
@@ -466,6 +509,7 @@ export async function pushSharedCloudState(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           database: compactDb,
+          ledger: getLocalFinancialLedgerState(),
           webAppUrl: webAppUrl && isValidAppsScriptUrl(webAppUrl) ? webAppUrl.trim() : undefined,
           updatedBy,
         }),

@@ -645,7 +645,7 @@ export async function handleSyncCloudState(
         version: state.version,
         updatedAt: state.updatedAt,
         updatedBy: state.updatedBy,
-        webAppUrl: state.webAppUrl,
+        webAppUrl: state.webAppUrl || ledger.getActiveAppsScriptUrl(),
         database: state.database,
         ledger: state.ledger,
       },
@@ -658,13 +658,16 @@ export async function handleSyncCloudState(
       body.database && typeof body.database === 'object'
         ? (body.database as Partial<SmartBuildDatabase>)
         : undefined;
+    if (body.ledger && typeof body.ledger === 'object') {
+      ledger.applyLedgerSnapshot(body.ledger as Partial<Record<string, never>>);
+    }
     const webAppUrl = typeof body.webAppUrl === 'string' ? body.webAppUrl.trim() : undefined;
     const updatedBy =
       typeof body.updatedBy === 'string' ? sanitizeText(body.updatedBy, 100) : 'SmartBuild User';
 
     const next = updateSharedCloudState({
       database: incomingDb,
-      webAppUrl,
+      webAppUrl: webAppUrl || ledger.getActiveAppsScriptUrl(),
       updatedBy,
     });
 
@@ -675,7 +678,7 @@ export async function handleSyncCloudState(
         version: next.version,
         updatedAt: next.updatedAt,
         updatedBy: next.updatedBy,
-        webAppUrl: next.webAppUrl,
+        webAppUrl: next.webAppUrl || ledger.getActiveAppsScriptUrl(),
         database: next.database,
         ledger: next.ledger,
       },
@@ -738,10 +741,17 @@ export async function handleAppsScriptProxy(
           signal: controller.signal,
         });
       } else {
+        const clientPayload =
+          typeof body.payload === 'object' && body.payload
+            ? (body.payload as Record<string, unknown>)
+            : {};
+        if (clientPayload.ledger && typeof clientPayload.ledger === 'object') {
+          ledger.applyLedgerSnapshot(clientPayload.ledger as Partial<Record<string, never>>);
+        }
         const shouldAttachLedger =
           action === 'SYNC_DATABASE' || action === 'SERVER_UPSERT_LEDGER';
         const payloadToSend = {
-          ...(typeof body.payload === 'object' && body.payload ? body.payload : {}),
+          ...clientPayload,
           action,
           ...(shouldAttachLedger ? { ledger: ledger.getLedgerState() } : {}),
           timestamp: new Date().toISOString(),

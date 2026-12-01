@@ -1457,8 +1457,32 @@ test('15. Citra Ayu Deswina Maharani deposit simulation succeeds across roles (c
       const acc = freshEngine.getLedgerState().escrow_accounts[0];
       assert.equal(acc.totalPaidViaGateway, 15000000);
       assert.equal(acc.confirmedHeldBalance, 15000000);
+
+      // 4. Verify applyLedgerSnapshot never downgrades PAID/HELD_CONFIRMED back to PENDING when a stale snapshot arrives
+      const currentConfirmedTx = freshEngine
+        .getLedgerState()
+        .payment_transactions.find((t) => t.orderId === 'SB-STATELESS-CITRA-15JT');
+      assert.ok(currentConfirmedTx);
+
+      freshEngine.applyLedgerSnapshot({
+        payment_transactions: [
+          {
+            ...currentConfirmedTx,
+            paymentStatus: 'PENDING',
+            custodyStatus: 'AWAITING_PROVIDER_CONFIRMATION',
+            updatedAt: new Date(Date.now() - 60000).toISOString(),
+          },
+        ],
+      });
+
+      const preservedTx = freshEngine
+        .getLedgerState()
+        .payment_transactions.find((t) => t.orderId === 'SB-STATELESS-CITRA-15JT');
+      assert.ok(preservedTx);
+      assert.equal(preservedTx.paymentStatus, 'PAID');
+      assert.equal(preservedTx.custodyStatus, 'HELD_CONFIRMED');
+      const preservedAcc = freshEngine.getLedgerState().escrow_accounts[0];
+      assert.equal(preservedAcc.confirmedHeldBalance, 15000000);
     }
   );
 });
-
-

@@ -245,23 +245,74 @@ export class FinancialLedgerEngine {
   public getActiveAppsScriptUrl(): string {
     return (
       this.runtimeAppsScriptUrl ||
-      (process.env.APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || '').trim()
+      (
+        process.env.APPS_SCRIPT_URL ||
+        process.env.VITE_APPS_SCRIPT_URL ||
+        process.env.VITE_GAS_URL ||
+        process.env.GAS_URL ||
+        process.env.VITE_GOOGLE_APPS_SCRIPT_URL ||
+        process.env.GOOGLE_APPS_SCRIPT_URL ||
+        ''
+      ).trim()
     );
   }
 
   public applyLedgerSnapshot(data?: Partial<ServerFinancialLedgerState>): void {
     if (!data) return;
+    const affectedProjectIds = new Set<string>();
+
     if (Array.isArray(data.payment_transactions) && data.payment_transactions.length > 0) {
-      const byId = new Map<string, PaymentTransactionRecord>();
-      for (const item of [...this.paymentTransactions, ...data.payment_transactions]) {
-        if (item?.id) byId.set(item.id, item);
+      const byKey = new Map<string, PaymentTransactionRecord>();
+      for (const item of this.paymentTransactions) {
+        const key = String(item?.orderId || item?.id || '');
+        if (key) {
+          byKey.set(key, item);
+          if (item.projectId) affectedProjectIds.add(item.projectId);
+        }
       }
-      this.paymentTransactions = Array.from(byId.values());
+      for (const incoming of data.payment_transactions) {
+        const key = String(incoming?.orderId || incoming?.id || '');
+        if (!key) continue;
+        if (incoming.projectId) affectedProjectIds.add(incoming.projectId);
+        const existing = byKey.get(key);
+        if (!existing) {
+          byKey.set(key, incoming);
+          continue;
+        }
+        // Status monotonicity: never downgrade PAID -> PENDING or HELD_CONFIRMED -> AWAITING/NOT_CONFIGURED
+        const keepExistingPaid =
+          existing.paymentStatus === 'PAID' && incoming.paymentStatus !== 'PAID';
+        const confirmedCustodySet = new Set([
+          'HELD_CONFIRMED',
+          'RELEASE_REQUESTED',
+          'RELEASE_CONFIRMED',
+        ]);
+        const keepExistingCustody =
+          confirmedCustodySet.has(existing.custodyStatus) &&
+          !confirmedCustodySet.has(incoming.custodyStatus);
+
+        byKey.set(key, {
+          ...existing,
+          ...incoming,
+          id: existing.id || incoming.id,
+          paymentStatus: keepExistingPaid ? existing.paymentStatus : incoming.paymentStatus,
+          custodyStatus: keepExistingCustody ? existing.custodyStatus : incoming.custodyStatus,
+          paidAt: existing.paidAt || incoming.paidAt,
+          heldAt: existing.heldAt || incoming.heldAt,
+          custodyReference: existing.custodyReference || incoming.custodyReference,
+        });
+      }
+      this.paymentTransactions = Array.from(byKey.values()).sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      );
     }
     if (Array.isArray(data.escrow_accounts) && data.escrow_accounts.length > 0) {
       const byProject = new Map<string, EscrowAccountRecord>();
       for (const item of [...this.escrowAccounts, ...data.escrow_accounts]) {
-        if (item?.projectId) byProject.set(item.projectId, item);
+        if (item?.projectId) {
+          byProject.set(item.projectId, item);
+          affectedProjectIds.add(item.projectId);
+        }
       }
       this.escrowAccounts = Array.from(byProject.values());
     }
@@ -275,14 +326,20 @@ export class FinancialLedgerEngine {
     if (Array.isArray(data.escrow_release_requests) && data.escrow_release_requests.length > 0) {
       const byId = new Map<string, EscrowReleaseRequestRecord>();
       for (const item of [...this.releaseRequests, ...data.escrow_release_requests]) {
-        if (item?.id) byId.set(item.id, item);
+        if (item?.id) {
+          byId.set(item.id, item);
+          if (item.projectId) affectedProjectIds.add(item.projectId);
+        }
       }
       this.releaseRequests = Array.from(byId.values());
     }
     if (Array.isArray(data.payout_transactions) && data.payout_transactions.length > 0) {
       const byId = new Map<string, PayoutTransactionRecord>();
       for (const item of [...this.payoutTransactions, ...data.payout_transactions]) {
-        if (item?.id) byId.set(item.id, item);
+        if (item?.id) {
+          byId.set(item.id, item);
+          if (item.projectId) affectedProjectIds.add(item.projectId);
+        }
       }
       this.payoutTransactions = Array.from(byId.values());
     }
@@ -307,6 +364,18 @@ export class FinancialLedgerEngine {
         String(b.timestamp || '').localeCompare(String(a.timestamp || ''))
       );
     }
+
+    for (const pid of affectedProjectIds) {
+      const sampleTx = this.paymentTransactions.find((t) => t.projectId === pid);
+      const sampleAcc = this.escrowAccounts.find((a) => a.projectId === pid);
+      if (sampleTx || sampleAcc) {
+        this.recalculateEscrowAccount(
+          pid,
+          sampleTx?.projectName || sampleAcc?.projectName || 'Proyek Konstruksi SmartBuild',
+          sampleTx?.contractId || sampleAcc?.contractId || 'ctr-sim'
+        );
+      }
+    }
   }
 
   /**
@@ -319,27 +388,30 @@ export class FinancialLedgerEngine {
     if (!gasUrl || !gasUrl.startsWith('https://script.google.com/macros/s/')) {
       return;
     }
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
+    // Non-blocking background push with 3.5s timeout so API endpoints never hang on Vercel
+    void (async () => {
       try {
-        await fetch(gasUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'SERVER_UPSERT_LEDGER',
-            internalSecret,
-            ledger: this.getLedgerState(),
-            timestamp: new Date().toISOString(),
-          }),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timer);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        try {
+          await fetch(gasUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'SERVER_UPSERT_LEDGER',
+              internalSecret,
+              ledger: this.getLedgerState(),
+              timestamp: new Date().toISOString(),
+            }),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Non-fatal: authoritative server state remains intact
       }
-    } catch {
-      // Non-fatal: authoritative server state remains intact
-    }
+    })();
   }
 
   public async hydrateFromAppsScriptOnce(): Promise<void> {
@@ -353,7 +425,7 @@ export class FinancialLedgerEngine {
     }
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
+      const timer = setTimeout(() => controller.abort(), 3000);
       try {
         const res = await fetch(gasUrl, {
           method: 'POST',

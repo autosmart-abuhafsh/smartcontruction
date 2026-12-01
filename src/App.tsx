@@ -187,6 +187,7 @@ export default function App() {
   const lastDbJsonRef = useRef<string>('');
   const isPullingFromExternalRef = useRef<boolean>(false);
   const isSyncingRef = useRef<boolean>(false);
+  const lastLocalMutationAtRef = useRef<number>(0);
   const syncDebounceTimerRef = useRef<number | null>(null);
   const syncToastTimerRef = useRef<number | null>(null);
   const loadingTimerRef = useRef<number | null>(null);
@@ -240,10 +241,16 @@ export default function App() {
     let isCancelled = false;
 
     const pullAndMergeRemoteChanges = async (isInitialBoot = false) => {
+      if (!isInitialBoot && Date.now() - lastLocalMutationAtRef.current < 8000) {
+        return;
+      }
       try {
         // 1. Always check shared server state (/api/sync/state) first so all connected devices stay in sync
         const shared = await pullSharedCloudState();
         if (isCancelled) return;
+        if (!isInitialBoot && Date.now() - lastLocalMutationAtRef.current < 8000) {
+          return;
+        }
 
         let effectiveGasUrl = appsScriptConfig.webAppUrl;
         if (!isValidAppsScriptUrl(effectiveGasUrl) && shared.webAppUrl && isValidAppsScriptUrl(shared.webAppUrl)) {
@@ -262,6 +269,9 @@ export default function App() {
         if (isValidAppsScriptUrl(effectiveGasUrl)) {
           const pullRes = await pullDatabaseFromAppsScript(effectiveGasUrl);
           if (isCancelled) return;
+          if (!isInitialBoot && Date.now() - lastLocalMutationAtRef.current < 8000) {
+            return;
+          }
           if (pullRes.ok && pullRes.data) {
             remoteData = remoteData
               ? mergeSmartBuildDatabases(
@@ -273,6 +283,7 @@ export default function App() {
         }
 
         if (remoteData) {
+          let didChange = false;
           setDb((prev) => {
             const merged = sanitizeSmartBuildDatabase(
               mergeSmartBuildDatabases(prev, remoteData!),
@@ -282,6 +293,7 @@ export default function App() {
             if (nextJson === lastDbJsonRef.current) {
               return prev;
             }
+            didChange = true;
             isPullingFromExternalRef.current = true;
             lastDbJsonRef.current = nextJson;
             try {
@@ -291,16 +303,18 @@ export default function App() {
             }
             return merged;
           });
-          setLastCrossDeviceSyncTime(
-            new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-          );
-          if (isValidAppsScriptUrl(effectiveGasUrl)) {
-            setAppsScriptConfig((prev) => ({
-              ...prev,
-              connectionStatus: 'connected',
-              lastSyncedAt: new Date().toISOString(),
-              lastMessage: 'Sinkronisasi otomatis lintas perangkat aktif.',
-            }));
+          if (didChange || isInitialBoot) {
+            setLastCrossDeviceSyncTime(
+              new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+            );
+            if (isValidAppsScriptUrl(effectiveGasUrl)) {
+              setAppsScriptConfig((prev) => ({
+                ...prev,
+                connectionStatus: 'connected',
+                lastSyncedAt: new Date().toISOString(),
+                lastMessage: 'Sinkronisasi otomatis lintas perangkat aktif.',
+              }));
+            }
           }
         } else if (isInitialBoot && isValidAppsScriptUrl(effectiveGasUrl)) {
           const pushRes = await syncDatabaseToAppsScript(effectiveGasUrl, db);
@@ -319,12 +333,12 @@ export default function App() {
 
     void pullAndMergeRemoteChanges(true);
 
-    // Poll every 6 seconds so remote clients (e.g. in Kalimantan) see changes automatically
+    // Poll every 15 seconds so remote clients (e.g. in Kalimantan) see changes without causing UI flicker
     const pollInterval = window.setInterval(() => {
       if (!isSyncingRef.current) {
         void pullAndMergeRemoteChanges(false);
       }
-    }, 6000);
+    }, 15000);
 
     return () => {
       isCancelled = true;
@@ -367,6 +381,8 @@ export default function App() {
       isPullingFromExternalRef.current = false;
       return;
     }
+
+    lastLocalMutationAtRef.current = Date.now();
 
     // Always push to shared server state (/api/sync/state) immediately so other devices see changes within seconds
     void pushSharedCloudState(db, appsScriptConfig.webAppUrl);
