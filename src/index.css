@@ -18,8 +18,39 @@
   }
 }
 
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
+  .print-a4-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .print-a4-scroll {
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .print-a4-sheet {
+    max-width: 100% !important;
+    width: 100% !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
   }
 }

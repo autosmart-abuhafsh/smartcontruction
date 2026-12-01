@@ -903,12 +903,13 @@ export async function sendEmailOtpViaAppsScript(
 export const CODE_GS_SOURCE = `/**
  * ============================================================================
  * SMARTBUILD ENTERPRISE - GOOGLE APPS SCRIPT BACKEND API (code.gs)
- * Construction Contract, BIM & Smart Contract Management System (v2.5 Full Auto-Schema)
+ * Construction Contract, BIM & Smart Contract Management System (v2.6 Zero-Conflict)
  * ============================================================================
- * KEUNGGULAN VERSI 2.5:
- * 1. Dilengkapi SMARTBUILD_SCHEMA (27 tabel lengkap: 19 tabel inti + 8 tabel
- *    buku besar keuangan & pihak penengah) dan setupSmartBuildDatabase() otomatis.
- * 2. Tidak pernah menghapus header kolom saat tabel masih kosong (0 baris).
+ * KEUNGGULAN VERSI 2.6:
+ * 1. 100% BEBAS BENTROK dengan file setup.gs saat ditempel bersamaan di Google Apps Script
+ *    (tidak ada duplikasi nama variabel SMARTBUILD_SCHEMA atau fungsi setupSmartBuildDatabase).
+ * 2. Tetap otomatis mendeteksi SMARTBUILD_SCHEMA & setupSmartBuildDatabase dari setup.gs,
+ *    serta memiliki fallback mandiri 27 tabel jika hanya code.gs yang dipasang.
  * 3. Dilengkapi LockService.getScriptLock() & CacheService.getScriptCache()
  *    agar pembacaan dan penulisan dari Kalimantan, Jakarta, HP & PC selalu sinkron.
  */
@@ -928,7 +929,7 @@ var SERVER_LEDGER_TABLES = [
   'payment_audit_logs', 'escrow_provider_config'
 ];
 
-var SMARTBUILD_SCHEMA = {
+var CODE_FALLBACK_SCHEMA_ = {
   users: ['id', 'name', 'loginId', 'password', 'email', 'role', 'organizationId', 'organizationName', 'position', 'phone', 'bankName', 'bankAccountNumber', 'bankAccountHolder', 'status', 'createdAt', '_raw_json'],
   organizations: ['id', 'name', 'type', 'npwp', 'address', 'phone', 'verified', '_raw_json'],
   projects: ['id', 'code', 'name', 'category', 'description', 'location', 'clientId', 'clientName', 'contractorId', 'contractorName', 'verifikatorId', 'verifikatorName', 'contractValue', 'startDate', 'targetEndDate', 'status', 'overallProgress', 'isDemo', '_raw_json'],
@@ -958,6 +959,12 @@ var SMARTBUILD_SCHEMA = {
   escrow_provider_config: ['id', 'midtransConfigured', 'midtransEnvironment', 'escrowProviderName', 'escrowProviderStatus', 'payoutProviderName', 'payoutProviderEnabled', 'webhookNotificationUrl', 'updatedAt', '_raw_json']
 };
 
+function getSmartBuildSchema_() {
+  return (typeof SMARTBUILD_SCHEMA !== 'undefined' && SMARTBUILD_SCHEMA)
+    ? SMARTBUILD_SCHEMA
+    : CODE_FALLBACK_SCHEMA_;
+}
+
 var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V5';
 var MAX_CELL_LENGTH = 45000;
 
@@ -981,7 +988,7 @@ function doGet(e) {
     }
 
     if (action === 'SETUP_DATABASE') {
-      var setupMsg = setupSmartBuildDatabase();
+      var setupMsg = runSetupDatabaseFromCodeGs_();
       return createJsonResponse({
         ok: true,
         action: 'SETUP_DATABASE',
@@ -1011,13 +1018,13 @@ function doPost(e) {
     if (action === 'PING') {
       return createJsonResponse({
         ok: true,
-        service: 'SmartBuild Apps Script Engine v2.5 (Auto-Schema & Cross-Region Sync)',
+        service: 'SmartBuild Apps Script Engine v2.6 (Zero-Conflict Auto-Schema & Sync)',
         timestamp: new Date().toISOString()
       });
     }
 
     if (action === 'SETUP_DATABASE') {
-      var msg = setupSmartBuildDatabase();
+      var msg = runSetupDatabaseFromCodeGs_();
       if (payload.database) {
         writeFullDatabaseSafe_(payload.database, payload.ledger);
       }
@@ -1421,7 +1428,8 @@ function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
       isNewSheet = true;
     }
 
-    var schemaCols = SMARTBUILD_SCHEMA[tableName] || ['id', '_raw_json'];
+    var schemaMap = getSmartBuildSchema_();
+    var schemaCols = schemaMap[tableName] || ['id', '_raw_json'];
     sheet.clearContents();
 
     if (!records || records.length === 0) {
@@ -1469,18 +1477,25 @@ function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
   }, 4);
 }
 
-function setupSmartBuildDatabase() {
+function runSetupDatabaseFromCodeGs_() {
+  if (typeof setupSmartBuildDatabase === 'function') {
+    var resultMsg = setupSmartBuildDatabase();
+    invalidateDbCache_();
+    return resultMsg;
+  }
+
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
 
   try {
     var ss = getTargetSpreadsheet_();
     var existingMap = buildSheetMap_(ss);
-    var tableNames = Object.keys(SMARTBUILD_SCHEMA);
+    var activeSchema = getSmartBuildSchema_();
+    var tableNames = Object.keys(activeSchema);
 
     for (var i = 0; i < tableNames.length; i++) {
       var tableName = tableNames[i];
-      var columns = SMARTBUILD_SCHEMA[tableName];
+      var columns = activeSchema[tableName];
 
       runWithRetry_(function() {
         var sheet = existingMap[tableName];

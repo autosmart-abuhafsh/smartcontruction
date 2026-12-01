@@ -18,6 +18,7 @@ import {
   ArrowRight,
   Download,
   Trash2,
+  FileCheck2,
 } from 'lucide-react';
 import {
   BimModel,
@@ -36,6 +37,8 @@ import {
   generateUniqueId,
   readAndCompressUploadedFile,
 } from '../utils/calculations';
+import { SmartContractEvidenceContext } from '../utils/evidenceA4';
+import { DigitalEvidenceA4Modal } from './DigitalEvidenceA4Modal';
 
 // Built-in SVG Data URLs for realistic Digital Evidence photo previews
 const SAMPLE_EVIDENCE_STAGE3_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(`
@@ -102,13 +105,76 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 }) => {
   const [selectedProjectId, setSelectedProjectId] = useState(db.projects[0]?.id || '');
   const [showReportModal, setShowReportModal] = useState(false);
-  const [previewAttachment, setPreviewAttachment] = useState<ProgressAttachment | null>(null);
+  const [previewEvidenceCtx, setPreviewEvidenceCtx] =
+    useState<SmartContractEvidenceContext | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedProject =
     db.projects.find((p) => p.id === selectedProjectId) || db.projects[0];
+
+  const buildEvidenceContext = (
+    att: ProgressAttachment,
+    rep?: ProgressReport
+  ): SmartContractEvidenceContext => {
+    const proj =
+      (rep && db.projects.find((p) => p.id === rep.projectId)) || selectedProject;
+    const contract = proj
+      ? db.contracts.find((c) => c.projectId === proj.id)
+      : undefined;
+    const smartContract = proj
+      ? db.smart_contracts.find((sc) => sc.projectId === proj.id)
+      : undefined;
+    const ms = rep
+      ? db.contract_milestones.find((m) => m.id === rep.milestoneId)
+      : db.contract_milestones.find((m) => m.id === milestoneId);
+    const ver = rep
+      ? db.verifications.find((v) => v.reportId === rep.id)
+      : undefined;
+    const paySchedule = ms
+      ? db.payment_schedules.find((s) => s.milestoneId === ms.id)
+      : undefined;
+    const contractorUser = db.users.find(
+      (u) => u.id === proj?.contractorId || u.role === 'contractor'
+    );
+    const contractorBankSummary = contractorUser?.bankAccountNumber
+      ? `${contractorUser.bankName || 'Bank Mandiri'} ${contractorUser.bankAccountNumber} a.n. ${
+          contractorUser.bankAccountHolder || contractorUser.name.toUpperCase()
+        }`
+      : 'Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM';
+
+    return {
+      attachment: {
+        ...att,
+        fileDataUrl:
+          att.fileDataUrl ||
+          (att.fileType === 'Foto Dokumentasi' ? SAMPLE_EVIDENCE_STAGE3_SVG : undefined),
+      },
+      projectName: rep?.projectName || proj?.name || manualProjectName,
+      projectCode: proj?.code,
+      projectLocation: proj?.location,
+      contractNumber: contract?.contractNumber,
+      milestoneName: rep?.milestoneName || ms?.name || manualMilestoneName,
+      milestoneProgress:
+        rep?.submittedPercentage ?? submittedPercentage ?? ms?.realizedProgress,
+      overallProgress: proj?.overallProgress,
+      termNominal: paySchedule?.nominal || ms?.nominalValue,
+      clientName: proj?.clientName || 'Citra Ayu Deswina Maharani',
+      contractorName: proj?.contractorName || rep?.submittedBy || 'Muhajirin Kasim',
+      contractorBankSummary,
+      verificationStatus:
+        rep?.verificationStatus || ver?.status || 'Pratinjau Sebelum Kirim',
+      verifierName: ver?.verifierName || proj?.verifikatorName || 'Ir. Dian Permatasari, MT',
+      verificationDate: ver?.verificationDate,
+      verifierNotes: ver?.notes || rep?.contractorNotes,
+      smartContractAddress: smartContract?.contractAddress,
+      smartContractTxHash: paySchedule?.txHash || smartContract?.lastTxHash,
+      paymentStatus: paySchedule?.status,
+      reportId: rep?.id,
+      workDescription: rep?.workDescription || workDescription,
+    };
+  };
   const projectMilestones = db.contract_milestones.filter(
     (m) => m.projectId === selectedProject?.id
   );
@@ -826,13 +892,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                         <button
                           key={att.id}
                           type="button"
-                          onClick={() =>
-                            setPreviewAttachment({
-                              ...att,
-                              fileDataUrl: att.fileDataUrl || SAMPLE_EVIDENCE_STAGE3_SVG,
-                            })
-                          }
-                          className="max-w-full min-w-0 px-2.5 sm:px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5 sm:gap-2 transition-colors shadow-2xs"
+                          onClick={() => setPreviewEvidenceCtx(buildEvidenceContext(att, rep))}
+                          className="max-w-full min-w-0 px-2.5 sm:px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5 sm:gap-2 transition-colors shadow-2xs cursor-pointer"
                         >
                           {att.fileType === 'Foto Dokumentasi' ? (
                             <Camera className="w-3.5 h-3.5 text-[#1264F4] shrink-0" />
@@ -846,7 +907,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                             ({att.fileSize})
                           </span>
                           <span className="text-[10px] font-bold text-[#1264F4] dark:text-blue-400 underline ml-0.5 shrink-0">
-                            Lihat Bukti
+                            Pratinjau A4
                           </span>
                         </button>
                       ))}
@@ -872,6 +933,28 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     </div>
                   </div>
 
+                  {rep.verificationStatus === 'Disetujui' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const primaryAtt: ProgressAttachment = rep.attachments[0] || {
+                          id: `cert-${rep.id}`,
+                          reportId: rep.id,
+                          fileName: `Sertifikat_SmartContract_${rep.id}.pdf`,
+                          fileType: 'Dokumen Teknis',
+                          fileSize: 'Resmi A4',
+                          uploadedAt: rep.reportDate,
+                          uploadedBy: rep.submittedBy,
+                        };
+                        setPreviewEvidenceCtx(buildEvidenceContext(primaryAtt, rep));
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#071D49] hover:bg-blue-900 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Bukti Resmi Smart Contract (A4)</span>
+                    </button>
+                  )}
+
                   {rep.verificationStatus !== 'Disetujui' && onProcessVerification && (
                     <button
                       type="button"
@@ -886,11 +969,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                             true
                           );
                           setFeedback(
-                            `Laporan & Bukti Digital "${rep.milestoneName}" disetujui 100%! Dana termin otomatis dicairkan ke Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM.`
+                            `Laporan & Bukti Digital "${rep.milestoneName}" disetujui 100%! Dana termin otomatis dicairkan ke Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM. Klik "Bukti Resmi Smart Contract (A4)" untuk melihat & mengunduh sertifikat resmi.`
                           );
                         }
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                      className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Setujui &amp; Cairkan Dana</span>
@@ -987,85 +1070,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
       </div>
 
-      {/* Modal Preview Bukti Digital (Foto / Dokumen) */}
-      {previewAttachment && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-        >
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 text-xs max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-500/10 text-[#1264F4] dark:text-blue-400 text-[10px] font-bold uppercase">
-                  Digital Evidence Kontraktor
-                </span>
-                <h3 className="text-base font-bold text-[#071D49] dark:text-white mt-1 font-mono break-all">
-                  {previewAttachment.fileName}
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Jenis: {previewAttachment.fileType} · Ukuran: {previewAttachment.fileSize} ·
-                  Tanggal Upload: {formatDateID(previewAttachment.uploadedAt)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewAttachment(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {previewAttachment.fileDataUrl &&
-            (previewAttachment.fileDataUrl.startsWith('data:image') ||
-              previewAttachment.fileType === 'Foto Dokumentasi') ? (
-              <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950 flex items-center justify-center">
-                <img
-                  src={previewAttachment.fileDataUrl}
-                  alt={previewAttachment.fileName}
-                  className="max-h-[380px] w-auto object-contain"
-                />
-              </div>
-            ) : (
-              <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center space-y-2">
-                <FileText className="w-10 h-10 text-[#1264F4] mx-auto" />
-                <div className="font-bold text-sm text-slate-900 dark:text-white">
-                  Dokumen Bukti Teknis Terlampir
-                </div>
-                <p className="text-slate-500 dark:text-slate-400">
-                  File <strong>{previewAttachment.fileName}</strong> ({previewAttachment.fileSize})
-                  telah tersimpan di dalam sistem bukti digital proyek.
-                </p>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Pengirim Bukti: <strong>{previewAttachment.uploadedBy || 'Muhajirin Kasim (Kontraktor)'}</strong>
-              </div>
-              <div className="flex items-center gap-2">
-                {previewAttachment.fileDataUrl && (
-                  <a
-                    href={previewAttachment.fileDataUrl}
-                    download={previewAttachment.fileName}
-                    className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Unduh File Bukti</span>
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setPreviewAttachment(null)}
-                  className="px-4 py-2 rounded-lg bg-[#071D49] dark:bg-blue-600 text-white font-semibold"
-                >
-                  Tutup Preview
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* Modal Preview A4 Resmi Smart Contract Digital Evidence (PT. Autosmart Digital Solution) */}
+      {previewEvidenceCtx && (
+        <DigitalEvidenceA4Modal
+          context={previewEvidenceCtx}
+          onClose={() => setPreviewEvidenceCtx(null)}
+        />
       )}
 
       {/* Modal Input Laporan Progres & Upload File Bukti Digital (Digital Evidence) */}
@@ -1319,14 +1329,25 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                               </div>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveUploadedAttachment(att.id)}
-                            className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg shrink-0"
-                            title="Hapus file ini"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewEvidenceCtx(buildEvidenceContext(att))}
+                              className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-[#1264F4] dark:text-blue-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              title="Pratinjau dokumen dalam lembar resmi A4"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Pratinjau A4</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveUploadedAttachment(att.id)}
+                              className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg shrink-0 cursor-pointer"
+                              title="Hapus file ini"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -2739,6 +2760,8 @@ interface AdminVerificationDocumentItem {
   technicalStatus: 'Diterima' | 'Menunggu pemeriksaan' | 'Perlu Revisi Teknis';
   adminStatus: 'Dokumen Lengkap & Valid' | 'Menunggu Verifikasi' | 'Perlu Revisi Dokumen';
   linkedVerificationId?: string;
+  attachmentRef?: ProgressAttachment;
+  reportRef?: ProgressReport;
 }
 
 const INITIAL_ADMIN_VERIFICATION_DOCS: AdminVerificationDocumentItem[] = [];
@@ -2776,6 +2799,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<AdminVerificationDocumentItem | null>(null);
+  const [verA4Context, setVerA4Context] = useState<SmartContractEvidenceContext | null>(null);
 
   // Derive live administrative verification documents from uploaded progress reports & attachments
   const adminDocs: AdminVerificationDocumentItem[] = [
@@ -2801,10 +2825,65 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
             override?.adminStatus ||
             (isApproved ? 'Dokumen Lengkap & Valid' : 'Menunggu Verifikasi'),
           linkedVerificationId: linkedVer?.id,
+          attachmentRef: att,
+          reportRef: rep,
         };
       });
     }),
   ];
+
+  const buildVerEvidenceContext = (
+    att: ProgressAttachment,
+    rep?: ProgressReport,
+    ver?: VerificationRecord
+  ): SmartContractEvidenceContext => {
+    const projectId = rep?.projectId || ver?.projectId;
+    const milestoneIdVal = rep?.milestoneId || ver?.milestoneId;
+    const proj = db.projects.find((p) => p.id === projectId) || db.projects[0];
+    const contract = proj ? db.contracts.find((c) => c.projectId === proj.id) : undefined;
+    const smartContract = proj
+      ? db.smart_contracts.find((sc) => sc.projectId === proj.id)
+      : undefined;
+    const ms = db.contract_milestones.find((m) => m.id === milestoneIdVal);
+    const paySchedule = ms
+      ? db.payment_schedules.find((s) => s.milestoneId === ms.id)
+      : undefined;
+    const contractorUser = db.users.find(
+      (u) => u.id === proj?.contractorId || u.role === 'contractor'
+    );
+    return {
+      attachment: {
+        ...att,
+        fileDataUrl:
+          att.fileDataUrl ||
+          (att.fileType === 'Foto Dokumentasi' ? SAMPLE_EVIDENCE_STAGE3_SVG : undefined),
+      },
+      projectName: rep?.projectName || ver?.projectName || proj?.name,
+      projectCode: proj?.code,
+      projectLocation: proj?.location,
+      contractNumber: contract?.contractNumber,
+      milestoneName: rep?.milestoneName || ver?.milestoneName || ms?.name,
+      milestoneProgress: ver?.approvedPercentage || rep?.submittedPercentage || ms?.realizedProgress,
+      overallProgress: proj?.overallProgress,
+      termNominal: paySchedule?.nominal || ms?.nominalValue,
+      clientName: proj?.clientName || 'Citra Ayu Deswina Maharani',
+      contractorName: rep?.submittedBy || proj?.contractorName || 'Muhajirin Kasim',
+      contractorBankSummary: contractorUser?.bankAccountNumber
+        ? `${contractorUser.bankName || 'Bank Mandiri'} ${contractorUser.bankAccountNumber} a.n. ${
+            contractorUser.bankAccountHolder || contractorUser.name.toUpperCase()
+          }`
+        : 'Bank Mandiri 1480025086508 a.n. MUHAJIRIN KASIM',
+      verificationStatus: ver?.status || rep?.verificationStatus || 'Menunggu Verifikasi',
+      verifierName: ver?.verifierName || currentUser.name,
+      verificationDate: ver?.verificationDate,
+      verifierNotes: ver?.notes || rep?.contractorNotes,
+      smartContractAddress: smartContract?.contractAddress,
+      smartContractTxHash: paySchedule?.txHash || smartContract?.lastTxHash,
+      paymentStatus: paySchedule?.status,
+      reportId: rep?.id || ver?.reportId,
+      workDescription: rep?.workDescription,
+    };
+  };
 
   const canVerify = canPerformAction(currentUser.role, 'verify_progress');
 
@@ -3283,86 +3362,42 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
         </div>
       </div>
 
-      {/* Modal Preview Berkas Administratif */}
+      {/* Modal Preview A4 Resmi untuk Berkas Verifikasi Administrasi */}
       {previewDoc && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <span className="text-[10px] font-bold uppercase text-[#1264F4]">
-                  Detail Berkas Verifikasi Administrasi (PRD 3.5)
-                </span>
-                <h3 className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-0.5 break-all">
-                  {previewDoc.fileName}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewDoc(null)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-2 text-slate-600 dark:text-slate-300">
-              <div className="flex justify-between">
-                <span>Proyek:</span>
-                <strong className="text-slate-900 dark:text-white">{previewDoc.projectName}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span>Tahap Konstruksi:</span>
-                <strong className="text-slate-900 dark:text-white">{previewDoc.stageLabel}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span>Pengunggah:</span>
-                <strong>
-                  {previewDoc.uploaderName} ({previewDoc.uploaderOrg})
-                </strong>
-              </div>
-              <div className="flex justify-between">
-                <span>Pemeriksaan Teknis (Supervisor):</span>
-                <strong>{previewDoc.technicalStatus}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span>Status Administratif:</span>
-                <strong
-                  className={
-                    previewDoc.adminStatus === 'Dokumen Lengkap & Valid'
-                      ? 'text-[#059669]'
-                      : 'text-[#D97706]'
-                  }
-                >
-                  {previewDoc.adminStatus}
-                </strong>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
+        <DigitalEvidenceA4Modal
+          context={buildVerEvidenceContext(
+            previewDoc.attachmentRef || {
+              id: previewDoc.id,
+              reportId: previewDoc.reportRef?.id || previewDoc.id,
+              fileName: previewDoc.fileName,
+              fileType: 'Dokumen Teknis',
+              fileSize: 'Dokumen Terlampir',
+              uploadedAt: previewDoc.uploadedAt,
+              uploadedBy: previewDoc.uploaderName,
+            },
+            previewDoc.reportRef,
+            previewDoc.linkedVerificationId
+              ? db.verifications.find((v) => v.id === previewDoc.linkedVerificationId)
+              : undefined
+          )}
+          onClose={() => setPreviewDoc(null)}
+          onApproveAdminDoc={
+            previewDoc.adminStatus !== 'Dokumen Lengkap & Valid'
+              ? () => {
                   handleAdminValidate(previewDoc, 'Dokumen Lengkap & Valid');
                   setPreviewDoc(null);
-                }}
-                className="px-3.5 py-2 rounded-lg bg-[#059669] text-white font-bold"
-              >
-                Validasi Lengkap
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewDoc(null)}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {/* Modal Preview A4 Resmi dari Pemeriksaan Teknis */}
+      {verA4Context && (
+        <DigitalEvidenceA4Modal
+          context={verA4Context}
+          onClose={() => setVerA4Context(null)}
+        />
       )}
 
       {/* Modal Detail Verifikasi Teknis, Preview Bukti Digital & Keputusan */}
@@ -3405,19 +3440,36 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
               {linkedReport && linkedReport.attachments.length > 0 && (
                 <div className="space-y-2">
                   {linkedReport.attachments.map((att) => {
-                    const imgSrc =
-                      att.fileDataUrl ||
-                      (att.fileType === 'Foto Dokumentasi' ? SAMPLE_EVIDENCE_STAGE3_SVG : undefined);
+                    const isImagePreview =
+                      (att.fileDataUrl && att.fileDataUrl.startsWith('data:image')) ||
+                      att.fileType === 'Foto Dokumentasi';
+                    const imgSrc = isImagePreview
+                      ? att.fileDataUrl || SAMPLE_EVIDENCE_STAGE3_SVG
+                      : undefined;
                     return (
                       <div
                         key={att.id}
                         className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
-                            {att.fileName} ({att.fileSize})
-                          </span>
-                          <span className="text-[11px] text-slate-500">{att.fileType}</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-slate-800 dark:text-slate-100 break-all">
+                              {att.fileName} ({att.fileSize})
+                            </span>
+                            <span className="ml-2 text-[11px] text-slate-500">{att.fileType}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVerA4Context(
+                                buildVerEvidenceContext(att, linkedReport, selectedVer)
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-[#071D49] hover:bg-blue-900 dark:bg-blue-600 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <FileCheck2 className="w-3.5 h-3.5" />
+                            <span>Pratinjau A4 / Sertifikat</span>
+                          </button>
                         </div>
                         {imgSrc && (
                           <img

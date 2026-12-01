@@ -25,6 +25,13 @@ import {
   prepareDatabaseForCloudSync,
   resolveInitialAppsScriptConfig,
 } from '../services/appsScriptService';
+import {
+  buildOfficialSmartContractA4Html,
+  computeEvidenceFingerprint,
+  decodeDataUrlText,
+  detectEvidencePreviewKind,
+  parseCsvPreviewRows,
+} from './evidenceA4';
 import { INITIAL_DATABASE } from '../data/seedData';
 
 test('INITIAL_DATABASE starts with demo data turned off for manual input mode', () => {
@@ -367,4 +374,61 @@ test('CODE_GS_SOURCE and SETUP_GS_SOURCE are valid JS, use LockService, and pres
     compacted.progress_attachments[0].fileDataUrl,
     'data:image/jpeg;base64,ABC123DEF456'
   );
+
+  // Verify zero duplicate global symbols when pasting BOTH code.gs and setup.gs into Google Apps Script
+  assert.equal(CODE_GS_SOURCE.includes('var SMARTBUILD_SCHEMA'), false);
+  assert.equal(CODE_GS_SOURCE.includes('function setupSmartBuildDatabase('), false);
+  assert.equal(SETUP_GS_SOURCE.includes('var SMARTBUILD_SCHEMA'), true);
+  assert.equal(SETUP_GS_SOURCE.includes('function setupSmartBuildDatabase('), true);
+  assert.doesNotThrow(() => new Function(`${CODE_GS_SOURCE}\n\n${SETUP_GS_SOURCE}`));
 });
+
+test('evidenceA4 detects file preview types, decodes CSV/text, and generates official PT. Autosmart Digital Solution A4 certificate', () => {
+  assert.equal(detectEvidencePreviewKind('foto_lapangan.jpg', 'image/jpeg', ''), 'image');
+  assert.equal(detectEvidencePreviewKind('berita_acara.pdf', 'application/pdf', ''), 'pdf');
+  assert.equal(detectEvidencePreviewKind('rab_tahap1.csv', 'text/csv', ''), 'csv');
+  assert.equal(detectEvidencePreviewKind('catatan_inspeksi.txt', 'text/plain', ''), 'text');
+  assert.equal(detectEvidencePreviewKind('gambar_kerja.dwg', 'application/acad', ''), 'document');
+
+  const csvBase64 = Buffer.from('Item,Volume,Satuan\nPondasi Batu Kali,45,m3\nSloof Beton,12,m3', 'utf8').toString('base64');
+  const decodedCsv = decodeDataUrlText(`data:text/csv;base64,${csvBase64}`);
+  assert.ok(decodedCsv && decodedCsv.includes('Pondasi Batu Kali'));
+  const rows = parseCsvPreviewRows(decodedCsv || '');
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0], ['Item', 'Volume', 'Satuan']);
+
+  const fp = computeEvidenceFingerprint('att-1|berita_acara.pdf|2026-12-01');
+  assert.ok(fp.startsWith('0x'));
+  assert.ok(fp.length >= 26);
+
+  const html = buildOfficialSmartContractA4Html({
+    attachment: {
+      id: 'att-sc-001',
+      reportId: 'rep-sc-001',
+      fileName: 'Berita_Acara_Tahap1.pdf',
+      fileType: 'Dokumen Teknis',
+      fileSize: '128 KB',
+      uploadedAt: '2026-12-01',
+      uploadedBy: 'Muhajirin Kasim',
+    },
+    projectName: 'Pembangunan Rumah di Gang Mahanggi Tenggarong',
+    milestoneName: 'Tahap 1: Pondasi',
+    milestoneProgress: 100,
+    termNominal: 25000000,
+    clientName: 'Citra Ayu Deswina Maharani',
+    contractorName: 'Muhajirin Kasim',
+    verificationStatus: 'Disetujui',
+    verifierName: 'Ir. Dian Permatasari, MT',
+    smartContractTxHash: '0xSMARTCONTRACT999888777',
+    paymentStatus: 'Berhasil',
+  });
+
+  assert.ok(html.includes('PT. AUTOSMART DIGITAL SOLUTION'));
+  assert.ok(html.includes('0115259976'));
+  assert.ok(html.includes('Ibu Indah Nilasari, S.Pd'));
+  assert.ok(html.includes('Agus Supaat, S.Pd'));
+  assert.ok(html.includes('TERVERIFIKASI &amp; DISAHKAN SMART CONTRACT'));
+  assert.ok(html.includes('Berita_Acara_Tahap1.pdf'));
+  assert.ok(html.includes('size: A4 portrait'));
+});
+

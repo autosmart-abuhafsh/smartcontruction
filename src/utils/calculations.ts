@@ -423,9 +423,9 @@ export async function readAndCompressUploadedFile(file: File): Promise<{
       const compressed = await new Promise<string>((resolve) => {
         const img = new Image();
         img.onload = () => {
-          const maxDim = 420;
-          let width = img.width || 420;
-          let height = img.height || 300;
+          const maxDim = 1100;
+          let width = img.width || 900;
+          let height = img.height || 680;
           if (width > maxDim || height > maxDim) {
             if (width > height) {
               height = Math.round((height * maxDim) / width);
@@ -443,18 +443,18 @@ export async function readAndCompressUploadedFile(file: File): Promise<{
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            let quality = 0.55;
+            let quality = 0.82;
             let jpegUrl = canvas.toDataURL('image/jpeg', quality);
-            while (jpegUrl.length > 26000 && quality > 0.25) {
+            while (jpegUrl.length > 420000 && quality > 0.4) {
               quality -= 0.1;
               jpegUrl = canvas.toDataURL('image/jpeg', quality);
             }
             resolve(jpegUrl);
           } else {
-            resolve(rawDataUrl.length <= 28000 ? rawDataUrl : '');
+            resolve(rawDataUrl.length <= 5500000 ? rawDataUrl : '');
           }
         };
-        img.onerror = () => resolve(rawDataUrl.length <= 28000 ? rawDataUrl : '');
+        img.onerror = () => resolve(rawDataUrl.length <= 5500000 ? rawDataUrl : '');
         img.src = rawDataUrl;
       });
       if (compressed) {
@@ -465,14 +465,15 @@ export async function readAndCompressUploadedFile(file: File): Promise<{
     }
   }
 
-  if (rawDataUrl && rawDataUrl.length <= 28000) {
+  // Preserve real file data (PDF, TXT, CSV, DOCX, XLSX, etc.) up to ~4MB so A4 preview & download work natively
+  if (rawDataUrl && rawDataUrl.length <= 5500000) {
     return { fileName, fileSize, mimeType, fileType, fileDataUrl: rawDataUrl };
   }
 
-  // Generate clean SVG badge preview for large PDF/DOCX/XLSX so preview & Apps Script storage always work
-  const safeLabel = fileName.replace(/[^a-zA-Z0-9._ -]/g, '').slice(0, 32);
+  // Clean fallback certificate card only for very large (>4MB) files
+  const safeLabel = fileName.replace(/[^a-zA-Z0-9._ -]/g, '').slice(0, 38);
   const svgBadge = `data:image/svg+xml;utf8,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280" viewBox="0 0 480 280"><rect width="480" height="280" rx="16" fill="#071D49"/><rect x="20" y="20" width="440" height="240" rx="12" fill="#0F2C67" stroke="#1E40AF"/><text x="40" y="75" fill="#60A5FA" font-family="Arial,sans-serif" font-size="14" font-weight="bold">BUKTI DOKUMEN TERUNGGAH (SMARTBUILD CLOUD)</text><text x="40" y="125" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="18" font-weight="bold">${safeLabel}</text><text x="40" y="160" fill="#93C5FD" font-family="Arial,sans-serif" font-size="14">Ukuran: ${fileSize} | Tipe: ${fileType}</text><text x="40" y="210" fill="#34D399" font-family="Arial,sans-serif" font-size="13" font-weight="bold">Tersimpan Otomatis di Database &amp; Google Apps Script</text></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="560" height="320" viewBox="0 0 560 320"><rect width="560" height="320" rx="14" fill="#071D49"/><rect x="20" y="20" width="520" height="280" rx="10" fill="#0F2C67" stroke="#3B82F6"/><text x="40" y="74" fill="#60A5FA" font-family="Arial,sans-serif" font-size="13" font-weight="bold">PT. AUTOSMART DIGITAL SOLUTION · SMART CONTRACT EVIDENCE</text><text x="40" y="132" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="20" font-weight="bold">${safeLabel}</text><text x="40" y="172" fill="#CBD5E1" font-family="Arial,sans-serif" font-size="14">Ukuran: ${fileSize} | Jenis: ${fileType}</text><text x="40" y="232" fill="#34D399" font-family="Arial,sans-serif" font-size="13" font-weight="bold">Tercatat Resmi pada Sistem Smart Contract &amp; Server Cloud</text></svg>`
   )}`;
   return { fileName, fileSize, mimeType, fileType, fileDataUrl: svgBadge };
 }
