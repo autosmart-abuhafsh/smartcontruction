@@ -1,18 +1,18 @@
 /**
  * ============================================================================
  * SMARTBUILD ENTERPRISE - DATABASE INITIALIZER & SCHEMA SETUP (setup.gs)
- * Construction Contract, BIM & Smart Contract Management System (v2.0 Anti-Lock)
+ * Construction Contract, BIM & Smart Contract Management System (v3.1 Anti-Timeout)
  * ============================================================================
- * PERBAIKAN VERSI 2.0 (SOLUSI "Too many simultaneous invocations: Spreadsheets"):
- * 1. Menggunakan LockService.getScriptLock() agar tidak bertabrakan dengan
- *    sinkronisasi Web App yang sedang berjalan.
- * 2. Membaca daftar sheet 1 kali saja (batch lookup) dan menggabungkan
- *    penulisan header + warna Navy Blue (#071D49) dengan retry otomatis.
- * 3. Dilengkapi jeda sinkronisasi (SpreadsheetApp.flush + Utilities.sleep)
- *    agar selalu lolos limit eksekusi simultan Google Sheets 100%.
+ * PERBAIKAN VERSI 3.1 (SOLUSI "Service Spreadsheets timed out" & Anti-Lock):
+ * 1. Membaca status seluruh sheet 1 kali di awal (sebelum menulis) agar Apps Script
+ *    tidak melakukan flush berulang di tengah loop.
+ * 2. Sheet yang sudah ada dan sudah memiliki header/data LANGSUNG DILEWATI (0 write RPC)
+ *    sehingga eksekusi ulang selesai < 2 detik dan data lama 100% aman.
+ * 3. Retry otomatis dengan backoff bertahap + pemulihan ulang otomatis jika Google
+ *    Sheets mengalami timeout sesaat, serta 100% sinkron & bebas bentrok dengan code.gs.
  *
  * Cara Menjalankan:
- * Pilih fungsi `setupSmartBuildDatabase` di toolbar atas Apps Script, lalu klik Run.
+ * Pilih fungsi 'setupSmartBuildDatabase' di toolbar atas Apps Script, lalu klik Run.
  */
 
 var SMARTBUILD_SCHEMA = {
@@ -35,7 +35,7 @@ var SMARTBUILD_SCHEMA = {
   activity_logs: ['id', 'timestamp', 'actorName', 'actorRole', 'action', 'module', 'details', 'beforeState', 'afterState', 'verificationTag', 'sha256Hash', 'ipSimulation', '_raw_json'],
   system_settings: ['id', 'platformName', 'simulationModeBanner', 'bimAdapterEndpoint', 'blockchainRpcAdapter', 'escrowAutoTrigger', 'strictRbacEnforcement', '_raw_json'],
   disputes: ['id', 'projectId', 'projectName', 'milestoneId', 'milestoneName', 'raisedByRole', 'raisedByName', 'reason', 'claimedAmount', 'status', 'resolutionNotes', 'createdAt', 'resolvedAt', '_raw_json'],
-  // Safe Migration v3.0 — 8 Server-Authoritative Financial Ledger Tables
+  // 8 Tabel Buku Besar Keuangan & Pihak Penengah
   payment_transactions: ['id', 'orderId', 'projectId', 'contractId', 'milestoneId', 'payerName', 'beneficiaryName', 'amount', 'currency', 'paymentMethod', 'paymentProvider', 'paymentStatus', 'custodyStatus', 'payoutStatus', 'midtransTransactionId', 'xenditInvoiceId', 'custodyReference', 'payoutReference', 'createdAt', 'paidAt', 'heldAt', 'releasedAt', 'updatedAt', '_raw_json'],
   escrow_accounts: ['id', 'projectId', 'projectName', 'contractId', 'providerName', 'providerStatus', 'custodyStatus', 'custodyHolderName', 'custodyReference', 'totalContractValue', 'totalPaidViaGateway', 'confirmedHeldBalance', 'totalReleasedConfirmed', 'pendingApprovalAmount', 'updatedAt', '_raw_json'],
   escrow_ledger: ['id', 'orderId', 'projectId', 'contractId', 'milestoneId', 'entryType', 'amount', 'currency', 'paymentStatus', 'custodyStatus', 'payoutStatus', 'referenceId', 'actorName', 'notes', 'createdAt', '_raw_json'],
@@ -53,14 +53,16 @@ function setupRetry_(fn, maxAttempts) {
       return fn();
     } catch (err) {
       var msg = String(err || '');
-      if (
-        a < attempts &&
-        (msg.indexOf('simultaneous') !== -1 ||
-          msg.indexOf('Service invoked too many times') !== -1 ||
-          msg.indexOf('timed out') !== -1 ||
-          msg.indexOf('Busy') !== -1)
-      ) {
-        Utilities.sleep(450 * a);
+      var isRetryable =
+        msg.indexOf('simultaneous') !== -1 ||
+        msg.indexOf('Service invoked too many times') !== -1 ||
+        msg.indexOf('timed out') !== -1 ||
+        msg.indexOf('Service Spreadsheets') !== -1 ||
+        msg.indexOf('Busy') !== -1 ||
+        msg.indexOf('Internal error') !== -1 ||
+        msg.indexOf('unavailable') !== -1;
+      if (a < attempts && isRetryable) {
+        Utilities.sleep(1000 * a);
         continue;
       }
       throw err;
@@ -68,74 +70,164 @@ function setupRetry_(fn, maxAttempts) {
   }
 }
 
+function getSmartBuildSpreadsheet_() {
+  return setupRetry_(function() {
+    var active = SpreadsheetApp.getActiveSpreadsheet();
+    if (active) return active;
+    var props = PropertiesService.getScriptProperties();
+    var savedId = props.getProperty('SMARTBUILD_SPREADSHEET_ID');
+    if (savedId) {
+      try {
+        return SpreadsheetApp.openById(savedId);
+      } catch (e) {}
+    }
+    var created = SpreadsheetApp.create('SmartBuild Enterprise Database');
+    props.setProperty('SMARTBUILD_SPREADSHEET_ID', created.getId());
+    return created;
+  }, 5);
+}
+
+function initSingleTableSheet_(ss, existingMap, tableName, columns, hasExistingHeader) {
+  var sheet = existingMap[tableName];
+  var isNewSheet = false;
+
+  if (!sheet) {
+    try {
+      sheet = ss.insertSheet(tableName);
+      isNewSheet = true;
+    } catch (insertErr) {
+      var existingAfterTimeout = ss.getSheetByName(tableName);
+      if (!existingAfterTimeout) throw insertErr;
+      sheet = existingAfterTimeout;
+      isNewSheet = false;
+    }
+    existingMap[tableName] = sheet;
+  }
+
+  // Jika sheet lama sudah memiliki header/data, lewati penulisan agar tidak membebani Spreadsheet
+  if (!isNewSheet && hasExistingHeader) {
+    return 'skipped';
+  }
+
+  var headerRange = sheet.getRange(1, 1, 1, columns.length);
+  headerRange.setValues([columns]);
+  headerRange
+    .setBackground('#071D49')
+    .setFontColor('#FFFFFF')
+    .setFontWeight('bold');
+  sheet.setFrozenRows(1);
+
+  return isNewSheet ? 'created' : 'header_added';
+}
+
 function setupSmartBuildDatabase() {
   var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
+  if (!lock.tryLock(30000)) {
+    var busyMsg = 'Database sedang disinkronkan oleh proses lain. Tunggu 5 detik lalu jalankan ulang.';
+    Logger.log(busyMsg);
+    return busyMsg;
+  }
 
   try {
-    var ss = setupRetry_(function() {
-      var active = SpreadsheetApp.getActiveSpreadsheet();
-      if (active) return active;
-      var props = PropertiesService.getScriptProperties();
-      var savedId = props.getProperty('SMARTBUILD_SPREADSHEET_ID');
-      if (savedId) {
-        try { return SpreadsheetApp.openById(savedId); } catch (e) {}
-      }
-      var created = SpreadsheetApp.create('SmartBuild Enterprise Database');
-      props.setProperty('SMARTBUILD_SPREADSHEET_ID', created.getId());
-      return created;
-    }, 5);
+    var ss = getSmartBuildSpreadsheet_();
 
+    // Tahap 1: Baca seluruh daftar sheet & status barisnya SEBELUM menulis (mencegah flush berulang)
     var existingMap = {};
+    var hasHeaderMap = {};
     var sheets = setupRetry_(function() { return ss.getSheets(); }, 5);
     for (var s = 0; s < sheets.length; s++) {
-      existingMap[sheets[s].getName()] = sheets[s];
+      var sh = sheets[s];
+      var shName = sh.getName();
+      existingMap[shName] = sh;
+      if (SMARTBUILD_SCHEMA[shName]) {
+        hasHeaderMap[shName] = sh.getLastRow() >= 1;
+      }
     }
 
     var tableNames = Object.keys(SMARTBUILD_SCHEMA);
+    var createdCount = 0;
+    var headerAddedCount = 0;
+    var skippedCount = 0;
+    var modifiedInBatch = 0;
+    var retryQueue = [];
 
+    // Tahap 2: Proses pembuatan hanya untuk sheet yang belum ada / masih kosong
     for (var i = 0; i < tableNames.length; i++) {
       var tableName = tableNames[i];
       var columns = SMARTBUILD_SCHEMA[tableName];
 
-      setupRetry_(function() {
-        var sheet = existingMap[tableName];
-        var isNewSheet = false;
+      if (existingMap[tableName] && hasHeaderMap[tableName]) {
+        skippedCount++;
+        continue;
+      }
 
-        if (!sheet) {
-          sheet = ss.insertSheet(tableName);
-          existingMap[tableName] = sheet;
-          isNewSheet = true;
+      try {
+        var status = setupRetry_(function() {
+          return initSingleTableSheet_(ss, existingMap, tableName, columns, !!hasHeaderMap[tableName]);
+        }, 4);
+
+        if (status === 'created') createdCount++;
+        else if (status === 'header_added') headerAddedCount++;
+        else skippedCount++;
+
+        modifiedInBatch++;
+        // Flush ringan hanya jika ada minimal 8 sheet baru/diubah agar Google Sheets tidak timeout
+        if (modifiedInBatch >= 8) {
+          SpreadsheetApp.flush();
+          Utilities.sleep(250);
+          modifiedInBatch = 0;
         }
-
-        var headerRange = sheet.getRange(1, 1, 1, columns.length);
-        headerRange.setValues([columns]);
-
-        if (isNewSheet || sheet.getFrozenRows() < 1) {
-          headerRange
-            .setBackground('#071D49')
-            .setFontColor('#FFFFFF')
-            .setFontWeight('bold');
-          sheet.setFrozenRows(1);
-        }
-      }, 5);
-
-      if ((i + 1) % 6 === 0) {
-        SpreadsheetApp.flush();
-        Utilities.sleep(120);
+      } catch (tableErr) {
+        Logger.log('Menunda sementara tabel ' + tableName + ' karena timeout Google Sheets: ' + tableErr);
+        retryQueue.push(tableName);
       }
     }
 
-    setupRetry_(function() {
-      var defaultSheet = existingMap['Sheet1'];
-      if (defaultSheet && Object.keys(existingMap).length > 1 && defaultSheet.getLastRow() === 0) {
-        ss.deleteSheet(defaultSheet);
+    // Tahap 3: Pemulihan otomatis untuk tabel yang sempat terkena timeout Google Sheets
+    if (retryQueue.length > 0) {
+      SpreadsheetApp.flush();
+      Utilities.sleep(1500);
+      for (var r = 0; r < retryQueue.length; r++) {
+        var retryName = retryQueue[r];
+        var retryCols = SMARTBUILD_SCHEMA[retryName];
+        setupRetry_(function() {
+          var st = initSingleTableSheet_(ss, existingMap, retryName, retryCols, false);
+          if (st === 'created') createdCount++;
+          else if (st === 'header_added') headerAddedCount++;
+        }, 5);
+        SpreadsheetApp.flush();
+        Utilities.sleep(200);
       }
-    }, 3);
+    }
 
-    SpreadsheetApp.flush();
-    Logger.log('Inisialisasi 27 tabel database SmartBuild v3.0 selesai tanpa error!');
-    return 'Berhasil menyiapkan 27 tabel database SmartBuild lengkap di Google Sheets.';
+    // Hapus Sheet1 default jika masih kosong dan jumlah tabel > 1
+    var defaultSheet = existingMap['Sheet1'];
+    if (defaultSheet && Object.keys(existingMap).length > 1) {
+      try {
+        if (defaultSheet.getLastRow() === 0) {
+          setupRetry_(function() { ss.deleteSheet(defaultSheet); }, 3);
+        }
+      } catch (ignoreDel) {}
+    }
+
+    if (modifiedInBatch > 0) {
+      SpreadsheetApp.flush();
+    }
+
+    if (typeof invalidateDbCache_ === 'function') {
+      invalidateDbCache_();
+    }
+
+    var summary =
+      'Berhasil menyiapkan 27 tabel database SmartBuild v3.1 (Baru: ' +
+      createdCount +
+      ', Header diisi: ' +
+      headerAddedCount +
+      ', Sudah siap: ' +
+      skippedCount +
+      ').';
+    Logger.log(summary);
+    return summary;
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }

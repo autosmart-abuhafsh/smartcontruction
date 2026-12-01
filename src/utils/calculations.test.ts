@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   calculateEscrowSummary,
   calculateMilestoneNominal,
@@ -431,4 +433,238 @@ test('evidenceA4 detects file preview types, decodes CSV/text, and generates off
   assert.ok(html.includes('Berita_Acara_Tahap1.pdf'));
   assert.ok(html.includes('size: A4 portrait'));
 });
+
+test('gas/code.gs and gas/setup.gs are byte-for-byte identical to CODE_GS_SOURCE and SETUP_GS_SOURCE', () => {
+  const diskCode = fs.readFileSync(path.resolve(process.cwd(), 'gas/code.gs'), 'utf8').trim();
+  const diskSetup = fs.readFileSync(path.resolve(process.cwd(), 'gas/setup.gs'), 'utf8').trim();
+
+  assert.equal(CODE_GS_SOURCE.trim(), diskCode);
+  assert.equal(SETUP_GS_SOURCE.trim(), diskSetup);
+});
+
+test('GAS v3.1 setup.gs + code.gs recover automatically from Service Spreadsheets timed out and sync data end-to-end', () => {
+  type MockSheet = {
+    name: string;
+    rows: unknown[][];
+    frozenRows: number;
+    getName: () => string;
+    getLastRow: () => number;
+    getFrozenRows: () => number;
+    setFrozenRows: (n: number) => void;
+    clearContents: () => void;
+    getDataRange: () => { getValues: () => unknown[][] };
+    getRange: (row: number, col: number, numRows: number, numCols: number) => {
+      setValues: (vals: unknown[][]) => void;
+      setBackground: (c: string) => unknown;
+      setFontColor: (c: string) => unknown;
+      setFontWeight: (w: string) => unknown;
+    };
+  };
+
+  let injectedTimeoutsRemaining = 2;
+  let totalSetValuesCalls = 0;
+  const sheetStore = new Map<string, MockSheet>();
+
+  const createSheet = (name: string): MockSheet => {
+    const sh: MockSheet = {
+      name,
+      rows: [],
+      frozenRows: 0,
+      getName: () => sh.name,
+      getLastRow: () => sh.rows.length,
+      getFrozenRows: () => sh.frozenRows,
+      setFrozenRows: (n: number) => {
+        sh.frozenRows = n;
+      },
+      clearContents: () => {
+        sh.rows = [];
+      },
+      getDataRange: () => ({
+        getValues: () => (sh.rows.length > 0 ? sh.rows : [['']]),
+      }),
+      getRange: (_row: number, _col: number, _numRows: number, _numCols: number) => {
+        const rangeObj = {
+          setValues: (vals: unknown[][]) => {
+            totalSetValuesCalls++;
+            if (injectedTimeoutsRemaining > 0) {
+              injectedTimeoutsRemaining--;
+              throw new Error(
+                'Exception: Service Spreadsheets timed out while accessing document with id 1sHiUniRNB7vhMyGYtBccjjaekp-gxTS_s5g6_yeg7ow.'
+              );
+            }
+            sh.rows = vals.map((r) => [...r]);
+          },
+          setBackground: () => rangeObj,
+          setFontColor: () => rangeObj,
+          setFontWeight: () => rangeObj,
+        };
+        return rangeObj;
+      },
+    };
+    return sh;
+  };
+
+  // Start with a default empty Sheet1 like a fresh Google Spreadsheet
+  sheetStore.set('Sheet1', createSheet('Sheet1'));
+
+  const mockSpreadsheet = {
+    getId: () => '1sHiUniRNB7vhMyGYtBccjjaekp-gxTS_s5g6_yeg7ow',
+    getSheets: () => Array.from(sheetStore.values()),
+    getSheetByName: (name: string) => sheetStore.get(name) || null,
+    insertSheet: (name: string) => {
+      if (sheetStore.has(name)) {
+        throw new Error(`A sheet with the name "${name}" already exists.`);
+      }
+      const created = createSheet(name);
+      sheetStore.set(name, created);
+      return created;
+    },
+    deleteSheet: (sh: MockSheet) => {
+      sheetStore.delete(sh.getName());
+    },
+  };
+
+  const propStore: Record<string, string> = {};
+  const cacheStore: Record<string, string> = {};
+  const logs: string[] = [];
+
+  const mockEnv = {
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => mockSpreadsheet,
+      openById: () => mockSpreadsheet,
+      create: () => mockSpreadsheet,
+      flush: () => {},
+    },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => true,
+        releaseLock: () => {},
+      }),
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k: string) => (k in propStore ? propStore[k] : null),
+        setProperty: (k: string, v: string) => {
+          propStore[k] = String(v);
+        },
+        getProperties: () => ({ ...propStore }),
+        setProperties: (obj: Record<string, string>) => {
+          Object.assign(propStore, obj);
+        },
+      }),
+    },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k: string) => (k in cacheStore ? cacheStore[k] : null),
+        put: (k: string, v: string) => {
+          cacheStore[k] = String(v);
+        },
+        remove: (k: string) => {
+          delete cacheStore[k];
+        },
+      }),
+    },
+    Utilities: {
+      sleep: () => {},
+    },
+    Logger: {
+      log: (m: string) => logs.push(String(m)),
+    },
+    ContentService: {
+      MimeType: { JSON: 'application/json' },
+      createTextOutput: (text: string) => ({
+        _text: text,
+        setMimeType() {
+          return this;
+        },
+        getContent() {
+          return text;
+        },
+      }),
+    },
+    MailApp: {
+      sendEmail: () => {},
+    },
+  };
+
+  const runner = new Function(
+    ...Object.keys(mockEnv),
+    `${CODE_GS_SOURCE}\n\n${SETUP_GS_SOURCE}\nreturn { setupSmartBuildDatabase, doGet, doPost };`
+  );
+  const gas = runner(...Object.values(mockEnv)) as {
+    setupSmartBuildDatabase: () => string;
+    doGet: (e: unknown) => { getContent: () => string };
+    doPost: (e: unknown) => { getContent: () => string };
+  };
+
+  // Run 1: Should survive 2 injected Google Sheets timeouts, create all 27 sheets, and remove empty Sheet1
+  const firstRunMsg = gas.setupSmartBuildDatabase();
+  assert.ok(firstRunMsg.includes('SmartBuild v3.1'), firstRunMsg);
+  assert.equal(sheetStore.has('Sheet1'), false);
+  assert.equal(sheetStore.size, 27);
+  assert.equal(injectedTimeoutsRemaining, 0);
+
+  // Run 2: Should skip all 27 existing sheets with ZERO setValues write RPCs
+  const writesBeforeSecondRun = totalSetValuesCalls;
+  const secondRunMsg = gas.setupSmartBuildDatabase();
+  assert.ok(secondRunMsg.includes('Sudah siap: 27'), secondRunMsg);
+  assert.equal(totalSetValuesCalls, writesBeforeSecondRun);
+
+  // PING via doGet should report setupLinked: true and 27 tables
+  const pingJson = JSON.parse(gas.doGet({ parameter: { action: 'PING' } }).getContent());
+  assert.equal(pingJson.ok, true);
+  assert.equal(pingJson.setupLinked, true);
+  assert.equal(pingJson.tables.length, 27);
+
+  // SYNC_DATABASE via doPost + GET_ALL_DATA via doGet should round-trip records
+  const syncPayload = {
+    action: 'SYNC_DATABASE',
+    database: {
+      ...INITIAL_DATABASE,
+      projects: [
+        {
+          id: 'prj-kalimantan-1',
+          code: 'SB-KLM-01',
+          name: 'Pembangunan Gedung Kalimantan',
+          status: 'Aktif',
+          contractValue: 250000000,
+          overallProgress: 25,
+          isDemo: false,
+        },
+      ],
+      activity_logs: [
+        {
+          id: 'log-1',
+          timestamp: '2026-12-01 10:00:00',
+          actorName: 'Agus Supaat, S.Pd',
+          actorRole: 'Super Admin',
+          action: 'SYNC_TEST',
+          module: 'Database',
+          details: 'Uji sinkronisasi Kalimantan',
+        },
+      ],
+    },
+  };
+
+  const syncRes = JSON.parse(
+    gas.doPost({ postData: { contents: JSON.stringify(syncPayload) } }).getContent()
+  );
+  assert.equal(syncRes.ok, true);
+  assert.ok(syncRes.stats.syncedTables >= 2);
+
+  // Second identical SYNC_DATABASE should skip unchanged tables (0 writes)
+  const syncRes2 = JSON.parse(
+    gas.doPost({ postData: { contents: JSON.stringify(syncPayload) } }).getContent()
+  );
+  assert.equal(syncRes2.ok, true);
+  assert.equal(syncRes2.stats.syncedTables, 0);
+
+  const readRes = JSON.parse(gas.doGet({ parameter: { action: 'GET_ALL_DATA' } }).getContent());
+  assert.equal(readRes.ok, true);
+  assert.equal(readRes.data.projects.length, 1);
+  assert.equal(readRes.data.projects[0].id, 'prj-kalimantan-1');
+  assert.equal(readRes.data.activity_logs.length, 1);
+  assert.equal(readRes.data.activity_logs[0].actorName, 'Agus Supaat, S.Pd');
+});
+
 

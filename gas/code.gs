@@ -1,13 +1,14 @@
 /**
  * ============================================================================
  * SMARTBUILD ENTERPRISE - GOOGLE APPS SCRIPT BACKEND API (code.gs)
- * Construction Contract, BIM & Smart Contract Management System (v2.6 Zero-Conflict)
+ * Construction Contract, BIM & Smart Contract Management System (v3.1 Anti-Timeout)
  * ============================================================================
- * KEUNGGULAN VERSI 2.6:
- * 1. 100% BEBAS BENTROK dengan file setup.gs saat ditempel bersamaan di Google Apps Script
- *    (tidak ada duplikasi nama variabel SMARTBUILD_SCHEMA atau fungsi setupSmartBuildDatabase).
- * 2. Tetap otomatis mendeteksi SMARTBUILD_SCHEMA & setupSmartBuildDatabase dari setup.gs,
- *    serta memiliki fallback mandiri 27 tabel jika hanya code.gs yang dipasang.
+ * KEUNGGULAN VERSI 3.1:
+ * 1. 100% BEBAS BENTROK & SINKRON PENUH dengan file setup.gs (tidak ada duplikasi
+ *    nama variabel SMARTBUILD_SCHEMA atau fungsi setupSmartBuildDatabase).
+ * 2. Anti-Timeout Google Sheets: tidak memanggil getFrozenRows()/getLastRow()
+ *    di tengah penulisan data, hanya menulis tabel yang benar-benar berubah,
+ *    serta dilengkapi backoff retry otomatis jika layanan Spreadsheets sibuk.
  * 3. Dilengkapi LockService.getScriptLock() & CacheService.getScriptCache()
  *    agar pembacaan dan penulisan dari Kalimantan, Jakarta, HP & PC selalu sinkron.
  */
@@ -63,12 +64,12 @@ function getSmartBuildSchema_() {
     : CODE_FALLBACK_SCHEMA_;
 }
 
-var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V5';
+var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V6';
 var MAX_CELL_LENGTH = 45000;
 
 function verifyInternalBackendSecret_(providedSecret) {
   var expected = PropertiesService.getScriptProperties().getProperty('INTERNAL_GAS_SHARED_SECRET') || '';
-  if (!expected) return true; // Izinkan jika tidak disetel di Script Properties
+  if (!expected) return true;
   return String(providedSecret || '') === String(expected);
 }
 
@@ -79,7 +80,8 @@ function doGet(e) {
     if (action === 'PING') {
       return createJsonResponse({
         ok: true,
-        service: 'SmartBuild Apps Script Engine v2.5 (Auto-Schema & Cross-Region Sync)',
+        service: 'SmartBuild Apps Script Engine v3.1 (Anti-Timeout & Zero-Conflict Sync)',
+        setupLinked: typeof setupSmartBuildDatabase === 'function',
         timestamp: new Date().toISOString(),
         tables: TABLES.concat(SERVER_LEDGER_TABLES)
       });
@@ -116,7 +118,8 @@ function doPost(e) {
     if (action === 'PING') {
       return createJsonResponse({
         ok: true,
-        service: 'SmartBuild Apps Script Engine v2.6 (Zero-Conflict Auto-Schema & Sync)',
+        service: 'SmartBuild Apps Script Engine v3.1 (Anti-Timeout & Zero-Conflict Sync)',
+        setupLinked: typeof setupSmartBuildDatabase === 'function',
         timestamp: new Date().toISOString()
       });
     }
@@ -135,10 +138,11 @@ function doPost(e) {
     }
 
     if (action === 'SYNC_DATABASE' && payload.database) {
-      writeFullDatabaseSafe_(payload.database, payload.ledger);
+      var syncStats = writeFullDatabaseSafe_(payload.database, payload.ledger);
       return createJsonResponse({
         ok: true,
         action: 'SYNC_DATABASE',
+        stats: syncStats,
         message: 'Seluruh tabel database SmartBuild berhasil disinkronkan ke Google Sheets.',
         timestamp: new Date().toISOString()
       });
@@ -146,7 +150,7 @@ function doPost(e) {
 
     if (action === 'UPSERT_TABLE' && payload.table && payload.records) {
       var lock = LockService.getScriptLock();
-      if (lock.tryLock(15000)) {
+      if (lock.tryLock(20000)) {
         try {
           var ss = getTargetSpreadsheet_();
           var sheetMap = buildSheetMap_(ss);
@@ -206,7 +210,7 @@ function doPost(e) {
         });
       }
       var ledgerLock = LockService.getScriptLock();
-      if (!ledgerLock.tryLock(20000)) {
+      if (!ledgerLock.tryLock(25000)) {
         return createJsonResponse({ ok: false, error: 'Database sedang sibuk, coba lagi.' });
       }
       try {
@@ -240,7 +244,7 @@ function doPost(e) {
         });
       }
       var readLock = LockService.getScriptLock();
-      if (!readLock.tryLock(15000)) {
+      if (!readLock.tryLock(20000)) {
         return createJsonResponse({ ok: false, error: 'Database sedang sibuk.' });
       }
       try {
@@ -254,7 +258,9 @@ function doPost(e) {
             ledgerOut[lName] = (lName === 'escrow_provider_config') ? null : [];
             continue;
           }
-          var lVals = lSheet.getDataRange().getValues();
+          var lVals = runWithRetry_(function() {
+            return lSheet.getDataRange().getValues();
+          }, 4);
           if (!lVals || lVals.length < 2) {
             ledgerOut[lName] = (lName === 'escrow_provider_config') ? null : [];
             continue;
@@ -299,9 +305,12 @@ function runWithRetry_(fn, maxAttempts) {
         msg.indexOf('simultaneous') !== -1 ||
         msg.indexOf('Service invoked too many times') !== -1 ||
         msg.indexOf('timed out') !== -1 ||
-        msg.indexOf('Busy') !== -1;
+        msg.indexOf('Service Spreadsheets') !== -1 ||
+        msg.indexOf('Busy') !== -1 ||
+        msg.indexOf('Internal error') !== -1 ||
+        msg.indexOf('unavailable') !== -1;
       if (a < attempts && isTransient) {
-        Utilities.sleep(350 * a);
+        Utilities.sleep(800 * a);
         continue;
       }
       throw err;
@@ -310,6 +319,9 @@ function runWithRetry_(fn, maxAttempts) {
 }
 
 function getTargetSpreadsheet_() {
+  if (typeof getSmartBuildSpreadsheet_ === 'function') {
+    return getSmartBuildSpreadsheet_();
+  }
   return runWithRetry_(function() {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (ss) return ss;
@@ -328,7 +340,7 @@ function getTargetSpreadsheet_() {
 
 function buildSheetMap_(ss) {
   var map = {};
-  var sheets = runWithRetry_(function() { return ss.getSheets(); }, 4);
+  var sheets = runWithRetry_(function() { return ss.getSheets(); }, 5);
   for (var i = 0; i < sheets.length; i++) {
     map[sheets[i].getName()] = sheets[i];
   }
@@ -359,7 +371,7 @@ function readFullDatabaseFast_() {
   } catch (e) {}
 
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) {
+  if (!lock.tryLock(20000)) {
     return {};
   }
 
@@ -439,14 +451,17 @@ function readFullDatabaseFast_() {
 function writeFullDatabaseSafe_(database, optionalLedger) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) {
-    return;
+    return { syncedTables: 0, skippedTables: 0, busy: true };
   }
 
   try {
     var ss = getTargetSpreadsheet_();
     var sheetMap = buildSheetMap_(ss);
     var props = PropertiesService.getScriptProperties();
+    var allProps = props.getProperties();
     var changedCount = 0;
+    var skippedCount = 0;
+    var updatedProps = {};
 
     for (var i = 0; i < TABLES.length; i++) {
       var tableName = TABLES[i];
@@ -455,31 +470,37 @@ function writeFullDatabaseSafe_(database, optionalLedger) {
         ? [records]
         : (Array.isArray(records) ? records : []);
 
+      var tableJson = JSON.stringify(normalizedRecords);
+      var sigKey = 'SB_SIG_V6_' + tableName;
+      var newSig = normalizedRecords.length + ':' + tableJson.length + ':' +
+        (tableJson.length > 120 ? tableJson.slice(0, 60) + tableJson.slice(-60) : tableJson);
+
       // Pastikan sheet yang belum ada tetap dibuat dengan header lengkap
       if (!sheetMap[tableName]) {
         writeTableToSheetSafe_(ss, sheetMap, tableName, normalizedRecords);
+        updatedProps[sigKey] = newSig;
         changedCount++;
         continue;
       }
 
-      if (records === undefined) continue;
+      if (records === undefined) {
+        skippedCount++;
+        continue;
+      }
 
-      var tableJson = JSON.stringify(normalizedRecords);
-      var sigKey = 'SB_SIG_V5_' + tableName;
-      var newSig = normalizedRecords.length + ':' + tableJson.length + ':' +
-        (tableJson.length > 120 ? tableJson.slice(0, 60) + tableJson.slice(-60) : tableJson);
-
-      if (sheetMap[tableName] && props.getProperty(sigKey) === newSig && sheetMap[tableName].getLastRow() >= 1) {
+      // Lewati tabel yang datanya tidak berubah agar bebas timeout
+      if (allProps[sigKey] === newSig) {
+        skippedCount++;
         continue;
       }
 
       writeTableToSheetSafe_(ss, sheetMap, tableName, normalizedRecords);
-      props.setProperty(sigKey, newSig);
+      updatedProps[sigKey] = newSig;
       changedCount++;
 
-      if (changedCount % 5 === 0) {
+      if (changedCount % 6 === 0) {
         SpreadsheetApp.flush();
-        Utilities.sleep(50);
+        Utilities.sleep(150);
       }
     }
 
@@ -492,20 +513,41 @@ function writeFullDatabaseSafe_(database, optionalLedger) {
         changedCount++;
         continue;
       }
-      if (lRecords === undefined) continue;
+      if (lRecords === undefined) {
+        skippedCount++;
+        continue;
+      }
       var lNorm = (lTable === 'escrow_provider_config' && lRecords && !Array.isArray(lRecords))
         ? [lRecords]
         : (Array.isArray(lRecords) ? lRecords : []);
+      var lJson = JSON.stringify(lNorm);
+      var lSigKey = 'SB_SIG_V6_' + lTable;
+      var lNewSig = lNorm.length + ':' + lJson.length + ':' +
+        (lJson.length > 120 ? lJson.slice(0, 60) + lJson.slice(-60) : lJson);
+
+      if (sheetMap[lTable] && allProps[lSigKey] === lNewSig) {
+        skippedCount++;
+        continue;
+      }
       if (lNorm.length > 0 || !sheetMap[lTable]) {
         writeTableToSheetSafe_(ss, sheetMap, lTable, lNorm);
+        updatedProps[lSigKey] = lNewSig;
         changedCount++;
+      } else {
+        skippedCount++;
       }
+    }
+
+    if (Object.keys(updatedProps).length > 0) {
+      props.setProperties(updatedProps, false);
     }
 
     if (changedCount > 0) {
       SpreadsheetApp.flush();
       invalidateDbCache_();
     }
+
+    return { syncedTables: changedCount, skippedTables: skippedCount, busy: false };
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }
@@ -525,9 +567,16 @@ function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
     var sheet = sheetMap[tableName];
     var isNewSheet = false;
     if (!sheet) {
-      sheet = ss.insertSheet(tableName);
+      try {
+        sheet = ss.insertSheet(tableName);
+        isNewSheet = true;
+      } catch (insertErr) {
+        var existingAfterTimeout = ss.getSheetByName(tableName);
+        if (!existingAfterTimeout) throw insertErr;
+        sheet = existingAfterTimeout;
+        isNewSheet = false;
+      }
       sheetMap[tableName] = sheet;
-      isNewSheet = true;
     }
 
     var schemaMap = getSmartBuildSchema_();
@@ -537,7 +586,7 @@ function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
     if (!records || records.length === 0) {
       var headerRange = sheet.getRange(1, 1, 1, schemaCols.length);
       headerRange.setValues([schemaCols]);
-      if (isNewSheet || sheet.getFrozenRows() < 1) {
+      if (isNewSheet) {
         headerRange.setBackground('#071D49').setFontColor('#FFFFFF').setFontWeight('bold');
         sheet.setFrozenRows(1);
       }
@@ -569,14 +618,14 @@ function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
     }
 
     sheet.getRange(1, 1, allRows.length, keys.length).setValues(allRows);
-    if (isNewSheet || sheet.getFrozenRows() < 1) {
+    if (isNewSheet) {
       sheet.getRange(1, 1, 1, keys.length)
         .setBackground('#071D49')
         .setFontColor('#FFFFFF')
         .setFontWeight('bold');
       sheet.setFrozenRows(1);
     }
-  }, 4);
+  }, 5);
 }
 
 function runSetupDatabaseFromCodeGs_() {
@@ -587,56 +636,74 @@ function runSetupDatabaseFromCodeGs_() {
   }
 
   var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
+  if (!lock.tryLock(30000)) {
+    return 'Database sedang sibuk, silakan coba beberapa detik lagi.';
+  }
 
   try {
     var ss = getTargetSpreadsheet_();
     var existingMap = buildSheetMap_(ss);
     var activeSchema = getSmartBuildSchema_();
     var tableNames = Object.keys(activeSchema);
+    var hasHeaderMap = {};
 
-    for (var i = 0; i < tableNames.length; i++) {
-      var tableName = tableNames[i];
-      var columns = activeSchema[tableName];
-
-      runWithRetry_(function() {
-        var sheet = existingMap[tableName];
-        var isNewSheet = false;
-
-        if (!sheet) {
-          sheet = ss.insertSheet(tableName);
-          existingMap[tableName] = sheet;
-          isNewSheet = true;
-        }
-
-        var headerRange = sheet.getRange(1, 1, 1, columns.length);
-        headerRange.setValues([columns]);
-
-        if (isNewSheet || sheet.getFrozenRows() < 1) {
-          headerRange
-            .setBackground('#071D49')
-            .setFontColor('#FFFFFF')
-            .setFontWeight('bold');
-          sheet.setFrozenRows(1);
-        }
-      }, 5);
-
-      if ((i + 1) % 6 === 0) {
-        SpreadsheetApp.flush();
-        Utilities.sleep(100);
+    for (var s = 0; s < tableNames.length; s++) {
+      var tName = tableNames[s];
+      if (existingMap[tName]) {
+        hasHeaderMap[tName] = existingMap[tName].getLastRow() >= 1;
       }
     }
 
-    runWithRetry_(function() {
-      var defaultSheet = existingMap['Sheet1'];
-      if (defaultSheet && Object.keys(existingMap).length > 1 && defaultSheet.getLastRow() === 0) {
-        ss.deleteSheet(defaultSheet);
+    var modified = 0;
+    for (var i = 0; i < tableNames.length; i++) {
+      var tableName = tableNames[i];
+      if (existingMap[tableName] && hasHeaderMap[tableName]) {
+        continue;
       }
-    }, 3);
+      var columns = activeSchema[tableName];
+      runWithRetry_(function() {
+        var sheet = existingMap[tableName];
+        if (!sheet) {
+          try {
+            sheet = ss.insertSheet(tableName);
+          } catch (insertErr) {
+            var existingAfterTimeout = ss.getSheetByName(tableName);
+            if (!existingAfterTimeout) throw insertErr;
+            sheet = existingAfterTimeout;
+          }
+          existingMap[tableName] = sheet;
+        }
+        var headerRange = sheet.getRange(1, 1, 1, columns.length);
+        headerRange.setValues([columns]);
+        headerRange
+          .setBackground('#071D49')
+          .setFontColor('#FFFFFF')
+          .setFontWeight('bold');
+        sheet.setFrozenRows(1);
+      }, 5);
 
-    SpreadsheetApp.flush();
+      modified++;
+      if (modified >= 8) {
+        SpreadsheetApp.flush();
+        Utilities.sleep(250);
+        modified = 0;
+      }
+    }
+
+    var defaultSheet = existingMap['Sheet1'];
+    if (defaultSheet && Object.keys(existingMap).length > 1) {
+      try {
+        if (defaultSheet.getLastRow() === 0) {
+          runWithRetry_(function() { ss.deleteSheet(defaultSheet); }, 3);
+        }
+      } catch (ignoreDel) {}
+    }
+
+    if (modified > 0) {
+      SpreadsheetApp.flush();
+    }
     invalidateDbCache_();
-    return 'Berhasil menyiapkan 27 tabel database SmartBuild lengkap di Google Sheets.';
+    return 'Berhasil menyiapkan 27 tabel database SmartBuild v3.1 lengkap di Google Sheets.';
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }

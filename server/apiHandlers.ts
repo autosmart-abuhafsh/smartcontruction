@@ -708,7 +708,7 @@ export async function handleAppsScriptProxy(
   if (
     !targetUrl ||
     !targetUrl.startsWith('https://script.google.com/macros/s/') ||
-    !targetUrl.endsWith('/exec')
+    (!targetUrl.endsWith('/exec') && !targetUrl.endsWith('/dev'))
   ) {
     return {
       status: 400,
@@ -726,11 +726,13 @@ export async function handleAppsScriptProxy(
   const action = String(body.action || 'PING')
     .trim()
     .toUpperCase();
-  const method = String(body.httpMethod || (action === 'GET_ALL' || action === 'PING' ? 'GET' : 'POST')).toUpperCase();
+  const method = String(
+    body.httpMethod || (action === 'GET_ALL_DATA' || action === 'GET_ALL' || action === 'PING' ? 'GET' : 'POST')
+  ).toUpperCase();
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const timer = setTimeout(() => controller.abort(), 45000);
     try {
       let response: Response;
       if (method === 'GET') {
@@ -743,10 +745,12 @@ export async function handleAppsScriptProxy(
           signal: controller.signal,
         });
       } else {
+        const shouldAttachLedger =
+          action === 'SYNC_DATABASE' || action === 'SERVER_UPSERT_LEDGER';
         const payloadToSend = {
           ...(typeof body.payload === 'object' && body.payload ? body.payload : {}),
           action,
-          ledger: ledger.getLedgerState(),
+          ...(shouldAttachLedger ? { ledger: ledger.getLedgerState() } : {}),
           timestamp: new Date().toISOString(),
         };
         response = await fetchImpl(targetUrl, {
@@ -794,7 +798,7 @@ export async function handleAppsScriptProxy(
           body: {
             ok: false,
             error:
-              'Deployment Google Apps Script meminta login Google. Pastikan saat Deploy -> Manage Deployments dipilih "Who has access: Anyone" (Siapa saja), lalu klik Deploy versi baru.',
+              'Deployment Google Apps Script meminta login Google atau belum dipublikasikan ulang. Pastikan saat Deploy -> Manage Deployments dipilih "Who has access: Anyone" (Siapa saja), lalu Deploy versi baru.',
           },
         };
       }

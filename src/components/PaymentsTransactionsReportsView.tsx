@@ -3101,11 +3101,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="p-3 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/70 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
-            <strong>Langkah Singkat Pemasangan (Bebas Bentrok v2.6):</strong> (1) Klik{' '}
-            <strong>Salin code.gs</strong> lalu tempel ke file <code className="font-mono font-bold">Code.gs</code>{' '}
-            di editor → (2) Buat file baru <code className="font-mono font-bold">setup.gs</code>, klik{' '}
-            <strong>Salin setup.gs</strong> lalu tempel &amp; Simpan (Ctrl+S) → (3) Pilih fungsi{' '}
-            <code className="font-mono font-bold">setupSmartBuildDatabase</code> lalu klik <strong>Run</strong> → (4) Deploy sebagai{' '}
+            <strong>Langkah Singkat Pemasangan (v3.1 Anti-Timeout &amp; Bebas Bentrok):</strong> (1) Klik{' '}
+            <strong>Salin code.gs</strong> lalu tempel ke file <code className="font-mono font-bold">code.gs</code>{' '}
+            di editor → (2) Klik <strong>Salin setup.gs</strong> lalu tempel ke file{' '}
+            <code className="font-mono font-bold">setup.gs</code> &amp; Simpan (Ctrl+S) → (3) Pilih fungsi{' '}
+            <code className="font-mono font-bold">setupSmartBuildDatabase</code> lalu klik <strong>Run</strong>{' '}
+            (otomatis melewati sheet yang sudah ada agar bebas timeout) → (4) Deploy sebagai{' '}
             <strong>Web App</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>) → (5) Tempel URL{' '}
             <code className="font-mono font-bold">/exec</code> di atas lalu klik{' '}
             <strong>Simpan URL &amp; Isi 27 Tabel</strong>.
