@@ -604,7 +604,8 @@ export default function App() {
     details: string,
     notifCategory?: SmartBuildDatabase['notifications'][0]['category'],
     notifTitle?: string,
-    targetRoles: UserRole[] = ['super_admin', 'client', 'contractor', 'verifikator']
+    targetRoles: UserRole[] = ['super_admin', 'client', 'contractor', 'verifikator'],
+    stateChange?: { beforeState?: string; afterState?: string }
   ) => {
     const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
     const actor = currentUser || prev.users[0];
@@ -627,6 +628,8 @@ export default function App() {
         action,
         module: moduleName,
         details,
+        beforeState: stateChange?.beforeState || 'Status Sebelumnya',
+        afterState: stateChange?.afterState || 'Tersimpan & Tercatat di Apps Script',
         verificationTag: '(MFA & PIN Verified)',
         sha256Hash: `SHA256:${Date.now().toString(16)}884c7d659a2feaa0c55ad015a3bf4f1b2b0b822c`,
         ipSimulation: '103.144.20.11',
@@ -1331,7 +1334,12 @@ export default function App() {
         'Progress Proyek',
         auditDetails,
         'Permintaan verifikasi',
-        `Progres Naik (${newOverallProgress}%): ${newReport.milestoneName} (${clampedSubmittedPct}%)`
+        `Progres Naik (${newOverallProgress}%): ${newReport.milestoneName} (${clampedSubmittedPct}%)`,
+        ['super_admin', 'client', 'contractor', 'verifikator'],
+        {
+          beforeState: `Tahapan ${prevMilestonePct}% · Total Proyek ${prevProjectPct}%`,
+          afterState: `Tahapan ${clampedSubmittedPct}% · Total Proyek ${newOverallProgress}%`,
+        }
       );
 
       return {
