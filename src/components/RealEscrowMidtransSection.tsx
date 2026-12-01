@@ -988,7 +988,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               Dashboard Keuangan Real-Time &amp; Rekonsiliasi Ledger Pihak Penengah
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Setiap setoran dana proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) tercatat otomatis di Audit Log &amp; Google Apps Script.
+              Setiap setoran dana proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) tercatat otomatis di Audit Log &amp; Server Database Cloud.
             </p>
           </div>
           <div className="inline-flex p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold shrink-0">
@@ -1212,7 +1212,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               <span>Riwayat Setoran Dana Pihak Penengah (Rek. 0115259976) &amp; Status Custody</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Setiap setoran dana proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) tercatat otomatis di Server Ledger, Audit Log &amp; Google Apps Script.
+              Setiap setoran dana proyek ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) tercatat otomatis di Server Ledger, Audit Log &amp; Server Database Cloud.
             </p>
           </div>
           <button
@@ -1952,7 +1952,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
 
             <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
               <span className="text-[10px] text-slate-400">
-                Tercatat pada Server Ledger &amp; Google Apps Script
+                Tercatat pada Server Ledger &amp; Server Database Cloud
               </span>
               <button
                 type="button"

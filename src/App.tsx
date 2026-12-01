@@ -629,7 +629,7 @@ export default function App() {
         module: moduleName,
         details,
         beforeState: stateChange?.beforeState || 'Status Sebelumnya',
-        afterState: stateChange?.afterState || 'Tersimpan & Tercatat di Apps Script',
+        afterState: stateChange?.afterState || 'Tersimpan Otomatis di Server Cloud',
         verificationTag: '(MFA & PIN Verified)',
         sha256Hash: `SHA256:${Date.now().toString(16)}884c7d659a2feaa0c55ad015a3bf4f1b2b0b822c`,
         ipSimulation: '103.144.20.11',
@@ -891,7 +891,7 @@ export default function App() {
       };
     });
     showAutoSyncToast(
-      `Proyek "${newProj.name}" berhasil dibuat & tercatat otomatis di Riwayat, Audit Log & Google Apps Script.`
+      `Proyek "${newProj.name}" berhasil dibuat & tercatat otomatis di Riwayat, Audit Log & Server Cloud.`
     );
   };
 
@@ -913,7 +913,7 @@ export default function App() {
       };
     });
     showAutoSyncToast(
-      `Perubahan proyek "${updated.name}" berhasil disimpan & disinkronkan otomatis ke Audit Log & Google Apps Script.`
+      `Perubahan proyek "${updated.name}" berhasil disimpan & disinkronkan otomatis ke Audit Log & Server Cloud.`
     );
   };
 
@@ -1326,7 +1326,7 @@ export default function App() {
       });
 
       const auditDetails = `Upload Digital Evidence (${fileNamesList}) untuk tahapan "${newReport.milestoneName}" pada proyek "${newReport.projectName}". Progres Tahapan: ${prevMilestonePct}% → ${clampedSubmittedPct}% | Total Progres Proyek: ${prevProjectPct}% → ${newOverallProgress}%.`;
-      summaryToastText = `Bukti Digital (${fileNamesList}) berhasil diupload! Progres "${newReport.milestoneName}" naik ${prevMilestonePct}% → ${clampedSubmittedPct}% & Total Proyek menjadi ${newOverallProgress}% (Tercatat di Riwayat, Audit Log & Apps Script).`;
+      summaryToastText = `Bukti Digital (${fileNamesList}) berhasil diupload! Progres "${newReport.milestoneName}" naik ${prevMilestonePct}% → ${clampedSubmittedPct}% & Total Proyek menjadi ${newOverallProgress}% (Tercatat di Riwayat, Audit Log & Server Cloud).`;
 
       const { nextLogs, nextNotifs } = appendLogAndNotif(
         prev,
@@ -1833,7 +1833,7 @@ export default function App() {
             <span className="text-slate-400">Akun &amp; Peran Aktif</span>
             {appsScriptConfig.connectionStatus === 'connected' && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
-                <Cloud className="w-2.5 h-2.5" /> GAS DB
+                <Cloud className="w-2.5 h-2.5" /> Cloud DB
               </span>
             )}
           </div>
@@ -2484,7 +2484,7 @@ export default function App() {
                     merged,
                     'SYNC_APPS_SCRIPT_CLOUD',
                     'Pengaturan',
-                    `Menyinkronkan 27 tabel database cloud Google Apps Script & Server SmartBuild.`
+                    `Menyinkronkan 27 tabel database cloud & Server SmartBuild.`
                   );
                   return {
                     ...merged,

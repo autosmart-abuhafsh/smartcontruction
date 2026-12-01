@@ -494,7 +494,7 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
     return {
       ok: false,
       message:
-        'Format URL Web App tidak valid. Pastikan diawali https://script.google.com/macros/s/ dan diakhiri /exec.',
+        'Format URL Endpoint Server Cloud tidak valid. Pastikan URL diawali https:// dan diakhiri /exec.',
     };
   }
   const cleanUrl = webAppUrl.trim();
@@ -524,9 +524,7 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
       if (proxyJson.ok) {
         return {
           ok: true,
-          message: `Terhubung ke Google Apps Script (${proxyJson.service || 'Active'} — ${
-            proxyJson.timestamp || 'OK'
-          }).`,
+          message: `Terhubung ke Server Database Cloud (${proxyJson.timestamp || 'OK'}).`,
         };
       }
       if (proxyJson.error) {
@@ -558,7 +556,7 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
         if (json && json.ok) {
           return {
             ok: true,
-            message: `Terhubung ke Google Apps Script (${json.timestamp || 'OK'})`,
+            message: `Terhubung ke Server Database Cloud (${json.timestamp || 'OK'}).`,
           };
         }
       } catch {
@@ -571,7 +569,7 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
 
   return {
     ok: true,
-    message: 'Terhubung ke Endpoint Google Apps Script & Server Sinkronisasi Lintas-Wilayah Aktif.',
+    message: 'Terhubung ke Endpoint Server Database Cloud & Sinkronisasi Lintas-Wilayah Aktif.',
   };
 }
 
@@ -587,7 +585,7 @@ export async function initializeAppsScriptDatabase(
     return {
       ok: false,
       message:
-        'URL Web App Google Apps Script belum valid. Pastikan diakhiri /exec.',
+        'URL Endpoint Server Database Cloud belum valid. Pastikan diakhiri /exec.',
     };
   }
   const cleanUrl = webAppUrl.trim();
@@ -623,7 +621,7 @@ export async function initializeAppsScriptDatabase(
   return {
     ok: syncRes.ok,
     message: syncRes.ok
-      ? 'URL disimpan! Seluruh tabel Google Sheets & Audit Log berhasil dibuat dan diisi otomatis.'
+      ? 'URL disimpan! Seluruh 27 tabel Database Cloud & Audit Log berhasil dibuat dan diisi otomatis.'
       : syncRes.message,
     mergedDatabase: workingDb,
   };
@@ -680,9 +678,7 @@ export async function syncDatabaseToAppsScript(
     if (proxyJson?.ok) {
       return {
         ok: true,
-        message:
-          proxyJson.message ||
-          'Seluruh tabel database & Audit Log berhasil ditulis ke Google Sheets.',
+        message: 'Seluruh 27 tabel database & Audit Log berhasil disinkronkan ke Server Database Cloud.',
         timestamp: proxyJson.timestamp || nowIso,
       };
     }
@@ -721,7 +717,7 @@ export async function syncDatabaseToAppsScript(
     if (response.ok) {
       return {
         ok: true,
-        message: 'Seluruh tabel database & Audit Log berhasil disinkronkan ke Google Sheets.',
+        message: 'Seluruh 27 tabel database & Audit Log berhasil disinkronkan ke Server Database Cloud.',
         timestamp: nowIso,
       };
     }
@@ -824,7 +820,7 @@ export async function pullDatabaseFromAppsScript(
   if (combinedData) {
     return {
       ok: true,
-      message: 'Data terbaru berhasil disinkronkan dari Google Sheets & Server Cloud.',
+      message: 'Data terbaru berhasil disinkronkan dari Server Database Cloud.',
       data: combinedData,
     };
   }
@@ -889,9 +885,7 @@ export async function sendEmailOtpViaAppsScript(
           ok: true,
           dispatchedTo: targetEmail,
           mode: 'apps_script_mailapp',
-          message:
-            json.message ||
-            `Kode OTP berhasil dikirim otomatis ke email ${targetEmail} via Google Apps Script MailApp.`,
+          message: `Kode OTP berhasil dikirim otomatis ke kotak masuk email ${targetEmail}.`,
         };
       }
     } catch {
@@ -1675,8 +1669,8 @@ function setupSmartBuildDatabase() {
     }, 3);
 
     SpreadsheetApp.flush();
-    Logger.log('Inisialisasi 18 tabel database SmartBuild v2.0 selesai tanpa error!');
-    return 'Berhasil menyiapkan 18 tabel database SmartBuild di Google Sheets.';
+    Logger.log('Inisialisasi 27 tabel database SmartBuild v3.0 selesai tanpa error!');
+    return 'Berhasil menyiapkan 27 tabel database SmartBuild lengkap di Google Sheets.';
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }

@@ -264,7 +264,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           .map((a) => a.fileName)
           .join(', ')}) untuk tahapan ${ms.name} — Progres tahapan naik dari ${prevMilestonePct}% menjadi ${nextMilestonePct}% (Total Proyek: ${prevOverallPct}% → ${nextOverallPct}%).`,
         contractorNotes:
-          'Bukti digital diunggah langsung dan tercatat otomatis pada Riwayat, Audit Log, serta Google Apps Script.',
+          'Bukti digital diunggah langsung dan tercatat otomatis pada Riwayat, Audit Log, serta Server Cloud.',
         submittedBy: currentUser.name,
         verificationStatus: 'Menunggu pemeriksaan',
         attachments: processedList,
@@ -273,7 +273,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       });
 
       setFeedback(
-        `PROGRES BERHASIL NAIK & TERCATAT DI APPS SCRIPT: Upload bukti "${processedList
+        `PROGRES BERHASIL NAIK & TERSIMPAN DI CLOUD: Upload bukti "${processedList
           .map((a) => a.fileName)
           .join(', ')}" menaikkan progres Tahap ${ms.order} (${ms.name}) dari ${prevMilestonePct}% → ${nextMilestonePct}% dan Total Progres Proyek dari ${prevOverallPct}% → ${nextOverallPct}%!`
       );
@@ -376,7 +376,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     });
     setShowReportModal(false);
     setFeedback(
-      `PROGRES BERHASIL NAIK & DISIMPAN KE APPS SCRIPT: ${uploadedAttachments.length} bukti digital (${uploadedAttachments
+      `PROGRES BERHASIL NAIK & TERSIMPAN DI CLOUD: ${uploadedAttachments.length} bukti digital (${uploadedAttachments
         .map((a) => a.fileName)
         .join(', ')}) menaikkan tahapan "${effectiveMilestoneName}" dari ${currentModalStagePct}% → ${previewNextStagePct}% (Total Progres Proyek: ${currentOverallProjectPct}% → ${previewNextOverallProjectPct}%)!`
     );
@@ -763,7 +763,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               Daftar Bukti Digital (Digital Evidence) &amp; Laporan Progres Kontraktor
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Setiap file bukti apapun (foto, PDF, dokumen berita acara, spreadsheet) yang diunggah
+              Setiap file bukti apapun (foto, PDF, dokumen berita acara, laporan) yang diunggah
               langsung memperbarui persentase progres tahapan &amp; total progres proyek secara nyata.
             </p>
           </div>
@@ -903,13 +903,13 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
       </div>
 
-      {/* RIWAYAT & HISTORY PERUBAHAN PROGRES, BUKTI DIGITAL & AUDIT TRAIL (OTOMATIS KE APPS SCRIPT) */}
+      {/* RIWAYAT & HISTORY PERUBAHAN PROGRES, BUKTI DIGITAL & AUDIT TRAIL (OTOMATIS KE CLOUD) */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold mb-1">
+            <div className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold mb-1">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Audit Log &amp; Sinkronisasi Otomatis Google Apps Script Aktif</span>
+              <span>Audit Log &amp; Sinkronisasi Otomatis Cloud Aktif</span>
             </div>
             <h2 className="text-base font-bold text-[#071D49] dark:text-white">
               Riwayat Perubahan Progres (%), Upload Bukti Digital &amp; Jejak Audit (Audit Trail)
@@ -917,7 +917,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Setiap kali bukti digital diunggah atau persentase progres berubah, sistem otomatis
               mencatat kondisi sebelum &amp; sesudah, membuat hash SHA-256, dan menyimpannya ke
-              Google Apps Script Spreadsheet.
+              Server Database Cloud.
             </p>
           </div>
           <div className="text-xs font-mono font-bold text-[#1264F4] dark:text-blue-400 shrink-0">
@@ -933,7 +933,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 <th className="py-2.5 px-3 font-semibold">Pelaku &amp; Modul</th>
                 <th className="py-2.5 px-3 font-semibold">Detail Perubahan &amp; File Bukti</th>
                 <th className="py-2.5 px-3 font-semibold">Perubahan Progres (Sebelum → Sesudah)</th>
-                <th className="py-2.5 px-3 font-semibold">Status Sinkron Apps Script</th>
+                <th className="py-2.5 px-3 font-semibold">Status Sinkron Cloud</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -977,7 +977,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   <td className="py-2.5 px-3 align-top whitespace-nowrap">
                     <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Tercatat di Apps Script</span>
+                      <span>Tersimpan di Cloud</span>
                     </span>
                   </td>
                 </tr>
@@ -1208,7 +1208,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     Dampak Langsung Kenaikan Progres Proyek (%)
                   </span>
                   <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 font-mono font-bold text-[11px]">
-                    Otomatis Tercatat di Riwayat, Audit &amp; Apps Script
+                    Otomatis Tercatat di Riwayat, Audit &amp; Cloud
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
@@ -1288,7 +1288,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                       <span>File Siap Dikirim ({uploadedAttachments.length} File):</span>
                       <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                        ✓ Siap Menaikkan Progres ke {previewNextOverallProjectPct}% &amp; Sinkron Apps Script
+                        ✓ Siap Menaikkan Progres ke {previewNextOverallProjectPct}% &amp; Sinkron Cloud
                       </span>
                     </div>
                     <div className="space-y-1.5">

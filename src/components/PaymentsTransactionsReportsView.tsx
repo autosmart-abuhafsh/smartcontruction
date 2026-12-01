@@ -2722,7 +2722,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-[#071D49] dark:text-white">
-                Server Database Cloud SmartBuild (18 Tabel + 8 Tabel Financial Ledger)
+                Server Database Cloud SmartBuild (27 Tabel Database Terintegrasi)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Hubungkan aplikasi SmartBuild dengan endpoint database cloud terpusat untuk

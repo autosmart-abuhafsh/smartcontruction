@@ -12,7 +12,6 @@ import {
   Bell,
   Activity,
   Landmark,
-  Users,
   BarChart3,
   PieChart,
   HelpCircle,
@@ -131,7 +130,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     {
       label: 'Total Pembayaran Tercatat',
       value: formatRupiah(totalEscrowDeposited),
-      sub: 'Penengah: Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
+      sub: 'Rek. 0115259976 · A.N. Ibu Indah Nilasari, S.Pd',
       icon: Wallet,
       accent: 'text-[#059669] dark:text-emerald-400',
     },
@@ -175,107 +174,114 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       transition={{ duration: 0.25 }}
       className="space-y-6"
     >
-      {/* Context Welcome Banner */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-xs">
-        <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+      {/* Context Welcome Banner — Full-Width Responsive Stack (Zero Squish on Mobile & Desktop) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 space-y-4 shadow-xs">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
             <span className="font-semibold text-[#071D49] dark:text-slate-200">
-              Peran Aktif: {getRoleLabel(currentUser.role)} ({currentUser.name})
+              {getRoleLabel(currentUser.role)} · {currentUser.name}
             </span>
             <span aria-hidden="true">·</span>
             <span>{currentUser.organizationName}</span>
-            <span aria-hidden="true">·</span>
-            <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[11px]">
-              MODE INPUT MANUAL AKTIF (DATA DEMO DIMATIKAN)
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
+            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+              Mode Input Manual Aktif
             </span>
           </div>
-          <h1 className="text-lg sm:text-xl font-bold text-[#071D49] dark:text-white mt-1">
-            Ringkasan Eksekutif Konstruksi &amp; Pencairan Smart Contract Escrow
+
+          <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-[#071D49] dark:text-white mt-1.5 leading-snug">
+            Ringkasan Eksekutif Konstruksi &amp; Pencairan Escrow
           </h1>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Input data proyek &amp; kontrak secara manual, setorkan dana proyek Citra ke{' '}
-            <strong>Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)</strong>{' '}
-            sebagai pengganti metode escrow dana ditahan, dan upload bukti data dari HP/Komputer.
+
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed max-w-3xl">
+            Kelola proyek &amp; kontrak secara terpusat, setorkan dana proyek ke{' '}
+            <strong className="text-slate-800 dark:text-slate-200">
+              Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)
+            </strong>
+            , serta unggah bukti digital progres langsung dari HP maupun Komputer.
           </p>
         </div>
-        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
+
+        <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <button
             type="button"
             onClick={() => onNavigate('projects')}
-            className="px-3.5 py-2 text-xs font-bold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="w-full px-3.5 py-2.5 text-xs font-bold border border-blue-200 dark:border-blue-800 bg-blue-50/80 dark:bg-blue-950/50 text-[#1264F4] dark:text-blue-300 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
-            <FolderKanban className="w-3.5 h-3.5 shrink-0" />
-            <span>+ Input Proyek &amp; Kontrak Manual</span>
+            <FolderKanban className="w-4 h-4 shrink-0" />
+            <span className="truncate">+ Input Proyek &amp; Kontrak</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('escrow')}
-            className="px-3.5 py-2 text-xs font-bold bg-[#059669] hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="w-full px-3.5 py-2.5 text-xs font-bold bg-[#059669] hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
           >
-            <Wallet className="w-3.5 h-3.5 shrink-0" />
-            <span>Setor ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)</span>
+            <Wallet className="w-4 h-4 shrink-0" />
+            <span className="truncate">Setor Dana · Rek. 0115259976</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('progress')}
-            className="px-3.5 py-2 text-xs font-bold bg-[#1264F4] hover:bg-blue-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="w-full px-3.5 py-2.5 text-xs font-bold bg-[#1264F4] hover:bg-blue-700 text-white rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
           >
-            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-            <span>+ Upload Bukti Data (HP/PC)</span>
+            <TrendingUp className="w-4 h-4 shrink-0" />
+            <span className="truncate">+ Upload Bukti Progres</span>
           </button>
         </div>
       </div>
 
       {/* Ringkasan Brief Proyek Utama & Profil Rekening Kontraktor Terverifikasi */}
       <div className="bg-gradient-to-r from-[#071D49] to-[#0F2D6B] text-white rounded-xl p-4 sm:p-5 border border-blue-500/30 shadow-md">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
-          <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 rounded-lg bg-white/10 border border-white/10 min-w-0">
             <div className="text-blue-200 text-[11px] font-medium">1. Nama Pekerjaan Utama</div>
-            <div className="font-bold text-sm text-white mt-0.5 leading-snug">
-              {primaryProject?.name || 'Belum Ada Proyek (Silakan Input Proyek Manual)'}
+            <div className="font-bold text-sm text-white mt-1 leading-snug break-words">
+              {primaryProject?.name || 'Belum Ada Proyek (Siap Diinput)'}
             </div>
-            <div className="text-[11px] text-blue-200 mt-1">
+            <div className="text-[11px] text-blue-200/90 mt-1 truncate">
               Lokasi: {primaryProject?.location || 'Siap diinput manual'}
             </div>
           </div>
 
-          <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
+          <div className="p-3.5 rounded-lg bg-white/10 border border-white/10 min-w-0">
             <div className="text-blue-200 text-[11px] font-medium">
-              2. Setoran Citra → Pihak Penengah (Pengganti Escrow)
+              2. Rekening Pihak Penengah (Escrow)
             </div>
-            <div className="font-bold text-sm text-white mt-0.5">
+            <div className="font-bold text-sm text-white mt-1 leading-snug break-words">
               A.N. Ibu Indah Nilasari, S.Pd · <span className="font-mono text-amber-300">0115259976</span>
             </div>
-            <div className="text-[11px] text-emerald-300 font-semibold mt-1">
-              PT. Autosmart Digital Solution (Penyetor: {primaryProject?.clientName || 'Citra Ayu Deswina Maharani'})
+            <div className="text-[11px] text-emerald-300 font-semibold mt-1 truncate">
+              PT. Autosmart Digital Solution
             </div>
           </div>
 
-          <div className="p-3.5 rounded-lg bg-white/10 border border-white/10">
+          <div className="p-3.5 rounded-lg bg-white/10 border border-white/10 min-w-0">
             <div className="text-blue-200 text-[11px] font-medium">
               3. Penyedia Jasa (Kontraktor)
             </div>
-            <div className="font-bold text-sm text-white mt-0.5">
+            <div className="font-bold text-sm text-white mt-1 leading-snug truncate">
               {primaryProject?.contractorName || primaryContractorUser?.name || 'Kontraktor Utama'}
             </div>
-            <div className="text-[11px] text-blue-200 mt-1">Kontraktor Pelaksana</div>
+            <div className="text-[11px] text-blue-200/90 mt-1 truncate">
+              Penyetor: {primaryProject?.clientName || 'Citra Ayu Deswina Maharani'}
+            </div>
           </div>
 
-          <div className="p-3.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40">
+          <div className="p-3.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 min-w-0">
             <div className="flex items-center gap-1.5 text-emerald-300 text-[11px] font-bold">
-              <Landmark className="w-3.5 h-3.5" />
-              <span>Rekening Profil Kontraktor (Payout)</span>
+              <Landmark className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Rekening Kontraktor (Payout)</span>
             </div>
-            <div className="font-bold text-sm text-white mt-0.5">{contractorHolderName}</div>
-            <div className="font-mono text-xs text-emerald-200 font-semibold mt-1">
+            <div className="font-bold text-sm text-white mt-1 truncate">{contractorHolderName}</div>
+            <div className="font-mono text-xs text-emerald-200 font-semibold mt-1 truncate">
               {contractorBankSummary}
             </div>
           </div>
         </div>
       </div>
 
-      {/* 8 KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* 8 KPI Cards Grid (2 Columns Mobile / 4 Columns Desktop) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {statCards.map((card, index) => {
           const IconComponent = card.icon;
           return (
@@ -285,36 +291,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.2, delay: index * 0.03 }}
               whileHover={{ y: -2 }}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between shadow-2xs"
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col justify-between shadow-2xs min-w-0"
             >
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
-                <span>{card.label}</span>
-                <IconComponent className={`w-4 h-4 ${card.accent}`} />
+              <div className="flex items-start justify-between gap-2 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span className="leading-snug">{card.label}</span>
+                <IconComponent className={`w-4 h-4 shrink-0 ${card.accent}`} />
               </div>
-              <div className={`text-xl font-bold tabular-nums mt-2 ${card.accent}`}>
+              <div className={`text-base sm:text-xl font-bold tabular-nums leading-tight mt-2 break-words ${card.accent}`}>
                 {card.value}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{card.sub}</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-snug line-clamp-2">
+                {card.sub}
+              </div>
             </motion.div>
           );
         })}
       </div>
 
       {/* Corporate Charts Row: Grafik Tahapan Konstruksi & Grafik Eksekutif Pencairan Dana */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Chart 1: Corporate Grouped Column Chart & Stage Breakdown */}
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-2xs">
+        <div className="lg:col-span-7 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-2xs">
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-start gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
                 <div className="p-2 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-[#1264F4] dark:text-blue-400 shrink-0">
                   <BarChart3 className="w-5 h-5" />
                 </div>
-                <div>
-                  <h2 className="text-base font-bold text-[#071D49] dark:text-white">
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-bold text-[#071D49] dark:text-white leading-snug">
                     Grafik Realisasi vs Target Tahapan Konstruksi
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                     Proyek:{' '}
                     <span className="font-semibold text-slate-700 dark:text-slate-200">
                       {primaryProject?.name || 'Belum ada proyek aktif (Mode Input Manual)'}
@@ -325,7 +333,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('progress')}
-                className="text-xs font-semibold text-[#1264F4] dark:text-blue-400 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 self-start sm:self-center"
+                className="text-xs font-semibold text-[#1264F4] dark:text-blue-400 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
               >
                 <span>Buka Progress Proyek</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -334,39 +342,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Legend */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-4 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 rounded-lg border border-slate-200/70 dark:border-slate-800">
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4">
                 <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
-                  <span className="w-3 h-3 rounded-xs bg-slate-300 dark:bg-slate-600 inline-block" />
-                  Target Kontrak (100%)
+                  <span className="w-2.5 h-2.5 rounded-xs bg-slate-300 dark:bg-slate-600 inline-block" />
+                  Target (100%)
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
-                  <span className="w-3 h-3 rounded-xs bg-[#10B981] inline-block" />
-                  Selesai &amp; Cair (100%)
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#10B981] inline-block" />
+                  Selesai
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
-                  <span className="w-3 h-3 rounded-xs bg-[#1264F4] inline-block" />
-                  Sedang Dikerjakan
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#1264F4] inline-block" />
+                  Berjalan
                 </span>
               </div>
               <span className="font-bold text-[#071D49] dark:text-blue-300 tabular-nums">
-                Total Progres Proyek: {primaryProject?.overallProgress ?? 0}%
+                Total Progres: {primaryProject?.overallProgress ?? 0}%
               </span>
             </div>
 
             {/* Visual Vertical Column Chart for the 4 Construction Stages */}
             {primaryMilestones.length === 0 ? (
-              <div className="p-8 text-center bg-slate-50/70 dark:bg-slate-950/50 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
-                <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                  Belum Ada Data Proyek &amp; Tahapan Konstruksi (Mode Input Manual)
+              <div className="p-6 sm:p-8 text-center bg-slate-50/70 dark:bg-slate-950/50 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
+                <div className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
+                  Belum Ada Data Proyek &amp; Tahapan Konstruksi
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Klik tombol <strong>+ Input Proyek &amp; Kontrak Manual</strong> lalu lanjutkan{' '}
-                  <strong>Setor ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)</strong> atau{' '}
-                  <strong>+ Upload Bukti Data (HP/PC)</strong> untuk memulai proyek baru secara manual.
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                  Gunakan tombol <strong>+ Input Proyek &amp; Kontrak</strong> di atas untuk mendaftarkan proyek baru, lalu setorkan dana melalui <strong>Rek. 0115259976</strong> atau unggah bukti progres.
                 </p>
               </div>
             ) : (
-            <div className="grid grid-cols-4 gap-2 sm:gap-4 pt-4 pb-3 px-2 sm:px-4 bg-slate-50/70 dark:bg-slate-950/50 rounded-xl border border-slate-200/80 dark:border-slate-800">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 pt-4 pb-3 px-3 sm:px-4 bg-slate-50/70 dark:bg-slate-950/50 rounded-xl border border-slate-200/80 dark:border-slate-800">
               {primaryMilestones.map((ms) => {
                 const isDone = ms.realizedProgress >= 100;
                 const isWorking = ms.realizedProgress > 0 && ms.realizedProgress < 100;
@@ -507,7 +513,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Chart 2: Corporate Financial Donut Chart & Termin Breakdown */}
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-2xs">
+        <div className="lg:col-span-5 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-2xs">
           <div>
             <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-start gap-2.5">
@@ -669,21 +675,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Bottom 2-Column Split: Daftar Proyek & Daftar Pembayaran Akan Datang */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-bold text-[#071D49] dark:text-white">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-7 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-sm sm:text-base font-bold text-[#071D49] dark:text-white">
               Daftar Proyek Konstruksi
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('projects')}
-              className="text-xs font-semibold text-[#1264F4] dark:text-blue-400 hover:underline"
+              className="text-xs font-semibold text-[#1264F4] dark:text-blue-400 hover:underline shrink-0 cursor-pointer"
             >
               Kelola Semua Proyek
             </button>
           </div>
 
+          {db.projects.length === 0 ? (
+            <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30 text-xs text-slate-500 dark:text-slate-400">
+              Belum ada proyek terdaftar. Klik <strong className="text-slate-700 dark:text-slate-200">+ Input Proyek &amp; Kontrak</strong> untuk mulai menambahkan proyek.
+            </div>
+          ) : (
+          <>
           {/* Mobile Friendly Cards for Smartphones */}
           <div className="md:hidden space-y-3">
             {db.projects.map((prj) => (
@@ -769,45 +781,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </tbody>
             </table>
           </div>
+          </>
+          )}
         </div>
 
         {/* Daftar Pembayaran yang Akan Datang */}
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-bold text-[#071D49] dark:text-white">
+        <div className="lg:col-span-5 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-sm sm:text-base font-bold text-[#071D49] dark:text-white">
               Jadwal Termin Berikutnya
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('payments')}
-              className="text-xs font-semibold text-[#1264F4] dark:text-blue-400 hover:underline"
+              className="text-xs font-semibold text-[#1264F4] dark:text-blue-400 hover:underline shrink-0 cursor-pointer"
             >
               Kelola Termin
             </button>
           </div>
+          {upcomingPayments.length === 0 ? (
+            <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30 text-xs text-slate-500 dark:text-slate-400">
+              Belum ada jadwal termin aktif. Jadwal termin akan muncul otomatis setelah proyek &amp; kontrak dibuat.
+            </div>
+          ) : (
           <div className="space-y-3">
             {upcomingPayments.slice(0, 4).map((item) => (
               <div
                 key={item.id}
                 className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3"
               >
-                <div>
-                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                     {item.milestoneName} ({item.percentage}%)
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {item.projectName} · Status: {item.status}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {item.projectName} · {item.status}
                   </div>
                 </div>
                 <div className="text-right shrink-0">
                   <div className="text-xs font-bold font-mono tabular-nums text-[#071D49] dark:text-blue-300">
                     {formatRupiah(item.nominal)}
                   </div>
-                  <div className="text-[10px] text-slate-400">Escrow Otomatis</div>
+                  <div className="text-[10px] text-slate-400">Escrow Penengah</div>
                 </div>
               </div>
             ))}
           </div>
+          )}
         </div>
       </div>
 

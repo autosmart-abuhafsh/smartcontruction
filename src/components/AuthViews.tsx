@@ -15,8 +15,6 @@ import {
   RefreshCw,
   CheckCircle2,
   ArrowLeft,
-  Eye,
-  EyeOff,
 } from 'lucide-react';
 import { Organization, User, UserRole } from '../types/smartbuild';
 import { SmartBuildLogo } from './SmartBuildBrand';
@@ -70,13 +68,12 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
   const [error, setError] = useState('');
   const [activeBimStage, setActiveBimStage] = useState<number>(0);
 
-  // Step 2: MFA Security + Kode PIN + Email OTP (Mandatory for all roles EXCEPT Super Admin)
+  // Step 2: MFA Security + Kode PIN + Kode Verifikasi / Email OTP (Mandatory for all roles)
   const [pendingMfaUser, setPendingMfaUser] = useState<User | null>(null);
   const [targetEmail, setTargetEmail] = useState('');
   const [dispatchedOtp, setDispatchedOtp] = useState('');
   const [inputPin, setInputPin] = useState('');
   const [inputOtp, setInputOtp] = useState('');
-  const [showPinHint, setShowPinHint] = useState(false);
   const [mfaAttempts, setMfaAttempts] = useState(0);
   const [emailDispatchStatus, setEmailDispatchStatus] = useState('');
   const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
@@ -144,14 +141,8 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
       return;
     }
 
-    // Super Admin logs in directly without MFA + PIN + Email OTP gate
-    if (found.role === 'super_admin') {
-      onLogin(found);
-      return;
-    }
-
-    // All other roles (Pengguna Jasa / Owner, Penyedia Jasa / Kontraktor, Pengawas / Verifikator)
-    // MUST pass MFA Security + 6-Digit Kode PIN + Automatic Email OTP
+    // All roles (Super Admin, Pengguna Jasa / Owner, Penyedia Jasa / Kontraktor, Pengawas / Verifikator)
+    // MUST pass Step 2 MFA Security (6-Digit Kode PIN + 6-Digit Kode Verifikasi / Email OTP)
     setPendingMfaUser(found);
     setTargetEmail(found.email);
     setInputPin('');
@@ -432,7 +423,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
               </div>
               <div className="flex items-start gap-2">
                 <ClipboardCheck className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
-                <span>Super Admin Sistem: <strong>Agus Supaat, S.Pd</strong> (ID: <code className="font-mono">agus.supaat</code>)</span>
+                <span>Super Admin Sistem: <strong>Agus Supaat, S.Pd</strong></span>
               </div>
               <div className="flex items-start gap-2">
                 <HardHat className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
@@ -488,7 +479,8 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                       type="text"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Contoh: agus.supaat atau citra.maharani"
+                      placeholder="Masukkan ID Akun atau Email terdaftar"
+                      autoComplete="username"
                       className="w-full px-3.5 py-2.5 text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
                     />
                   </div>
@@ -504,7 +496,8 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                       type="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Contoh: agus2026 atau citra2026"
+                      placeholder="Masukkan Password Akun"
+                      autoComplete="current-password"
                       className="w-full px-3.5 py-2.5 text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
                     />
                   </div>
@@ -514,83 +507,16 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                     type="submit"
                     className="w-full py-2.5 px-4 bg-[#1264F4] hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md mt-2 cursor-pointer"
                   >
-                    <span>Masuk ke Dashboard</span>
+                    <span>Lanjut ke Verifikasi MFA</span>
                     <ArrowRight className="w-4 h-4" />
                   </motion.button>
                 </form>
 
-                {/* Official Account Credentials Quick-Fill Card */}
-                <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                    <span>Daftar Akun Resmi &amp; ID Password:</span>
-                    <span className="text-[10px] text-slate-400">Klik untuk isi otomatis</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail('agus.supaat');
-                        setPassword('agus2026');
-                        setError('');
-                      }}
-                      className="p-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/70 text-left transition-colors cursor-pointer"
-                    >
-                      <div className="font-bold text-[#071D49] dark:text-blue-200">
-                        Super Admin: Agus Supaat, S.Pd
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
-                        ID: <strong>agus.supaat</strong> · Pass: <strong>agus2026</strong>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail('citra.maharani');
-                        setPassword('citra2026');
-                        setError('');
-                      }}
-                      className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100/70 text-left transition-colors cursor-pointer"
-                    >
-                      <div className="font-bold text-emerald-900 dark:text-emerald-200">
-                        Penyetor / Owner: Citra Ayu Deswina Maharani
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
-                        ID: <strong>citra.maharani</strong> · Pass: <strong>citra2026</strong>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail('muhajirin.kasim');
-                        setPassword('muhajirin2026');
-                        setError('');
-                      }}
-                      className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 text-left transition-colors cursor-pointer"
-                    >
-                      <div className="font-bold text-slate-800 dark:text-slate-200">
-                        Kontraktor: Muhajirin Kasim
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
-                        ID: <strong>muhajirin.kasim</strong> · Pass: <strong>muhajirin2026</strong>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail('dian.verifikator');
-                        setPassword('dian2026');
-                        setError('');
-                      }}
-                      className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 text-left transition-colors cursor-pointer"
-                    >
-                      <div className="font-bold text-slate-800 dark:text-slate-200">
-                        Verifikator: Ir. Dian Permatasari, MT
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
-                        ID: <strong>dian.verifikator</strong> · Pass: <strong>dian2026</strong>
-                      </div>
-                    </button>
-                  </div>
+                <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+                  <Lock className="w-4 h-4 text-[#1264F4] shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    Dilindungi <strong className="text-slate-700 dark:text-slate-200">MFA Security (Kode PIN 6-Digit &amp; Kode Verifikasi)</strong>. Hubungi Super Admin jika Anda lupa ID akun, password, atau Kode PIN keamanan.
+                  </p>
                 </div>
               </div>
             </>
@@ -701,29 +627,12 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
               <form onSubmit={handleVerifyMfaPinAndEmailOtp} className="space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label
-                        htmlFor="mfa-login-pin"
-                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                      >
-                        1. Kode PIN Keamanan (6-Digit)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setShowPinHint((v) => !v)}
-                        className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
-                      >
-                        {showPinHint ? (
-                          <>
-                            <EyeOff className="w-3 h-3" /> Sembunyikan PIN
-                          </>
-                        ) : (
-                          <>
-                            <Eye className="w-3 h-3" /> Lihat PIN Akun
-                          </>
-                        )}
-                      </button>
-                    </div>
+                    <label
+                      htmlFor="mfa-login-pin"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      1. Kode PIN Keamanan (6-Digit)
+                    </label>
                     <div className="relative">
                       <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                       <input
@@ -732,31 +641,13 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                         maxLength={6}
                         value={inputPin}
                         onChange={(e) => setInputPin(e.target.value.replace(/\D/g, ''))}
-                        placeholder="Masukkan 6 digit PIN..."
+                        placeholder="Masukkan 6 digit Kode PIN..."
                         className="w-full pl-9 pr-3 py-2 text-sm font-mono font-bold tracking-widest border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
                       />
                     </div>
-                    {showPinHint && (
-                      <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>
-                          PIN Terdaftar:{' '}
-                          <strong className="font-mono text-slate-900 dark:text-white">
-                            {getDefaultPinForRole(pendingMfaUser.role, pendingMfaUser.pinCode)}
-                          </strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setInputPin(
-                              getDefaultPinForRole(pendingMfaUser.role, pendingMfaUser.pinCode)
-                            )
-                          }
-                          className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
-                        >
-                          Isi PIN
-                        </button>
-                      </div>
-                    )}
+                    <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Gunakan Kode PIN keamanan 6-digit akun Anda.
+                    </div>
                   </div>
 
                   <div>
@@ -764,7 +655,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                       htmlFor="mfa-login-otp"
                       className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
                     >
-                      2. Kode OTP Email (6-Digit)
+                      2. Kode Verifikasi / OTP Email (6-Digit)
                     </label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -774,7 +665,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                         maxLength={6}
                         value={inputOtp}
                         onChange={(e) => setInputOtp(e.target.value.replace(/\D/g, ''))}
-                        placeholder="6 digit OTP dari email..."
+                        placeholder="6 digit Kode Verifikasi..."
                         className="w-full pl-9 pr-3 py-2 text-sm font-mono font-bold tracking-widest border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1264F4] dark:text-blue-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1264F4]"
                       />
                     </div>
@@ -791,7 +682,7 @@ export const AuthViews: React.FC<AuthViewsProps> = ({
                   className="w-full py-2.5 px-4 bg-[#071D49] hover:bg-[#0c2b6b] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-bold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Verifikasi MFA + PIN + Email OTP &amp; Masuk</span>
+                  <span>Verifikasi Kode PIN &amp; Kode Verifikasi MFA</span>
                 </motion.button>
               </form>
             </div>

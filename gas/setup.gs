@@ -134,8 +134,8 @@ function setupSmartBuildDatabase() {
     }, 3);
 
     SpreadsheetApp.flush();
-    Logger.log('Inisialisasi 18 tabel database SmartBuild v2.0 selesai tanpa error!');
-    return 'Berhasil menyiapkan 18 tabel database SmartBuild di Google Sheets.';
+    Logger.log('Inisialisasi 27 tabel database SmartBuild v3.0 selesai tanpa error!');
+    return 'Berhasil menyiapkan 27 tabel database SmartBuild lengkap di Google Sheets.';
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }
