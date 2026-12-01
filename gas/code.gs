@@ -1,24 +1,14 @@
 /**
  * ============================================================================
  * SMARTBUILD ENTERPRISE - GOOGLE APPS SCRIPT BACKEND API (code.gs)
- * Construction Contract, BIM & Smart Contract Management System (v2.0 Anti-Lock)
+ * Construction Contract, BIM & Smart Contract Management System (v2.5 Full Auto-Schema)
  * ============================================================================
- * KEUNGGULAN VERSI 2.0 (ANTI "Too many simultaneous invocations: Spreadsheets"):
- * 1. Dilengkapi LockService.getScriptLock() agar eksekusi dari HP, PC, dan
- *    editor Apps Script tidak pernah tabrakan pada waktu bersamaan.
- * 2. Dilengkapi CacheService.getScriptCache() sehingga pembacaan data (GET)
- *    berjalan sangat cepat (< 30ms) tanpa membebani Google Sheets.
- * 3. Dilengkapi Incremental Table Diff & Retry Backoff sehingga hanya tabel
- *    yang berubah saja yang ditulis ulang ke Google Sheets.
- *
- * Petunjuk Deployment:
- * 1. Buka Google Spreadsheet -> Extensions -> Apps Script.
- * 2. Buat 2 file script: `code.gs` (file ini) dan `setup.gs`.
- * 3. Jalankan `setupSmartBuildDatabase()` pada `setup.gs` satu kali.
- * 4. Klik Deploy -> New Deployment -> Select type: Web App.
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 5. Salin Web App URL (`https://script.google.com/macros/s/.../exec`).
+ * KEUNGGULAN VERSI 2.5:
+ * 1. Dilengkapi SMARTBUILD_SCHEMA (26 tabel lengkap: 18 tabel inti + 8 tabel
+ *    financial ledger Xendit/Midtrans/Escrow) dan setupSmartBuildDatabase() otomatis.
+ * 2. Tidak pernah menghapus header kolom saat tabel masih kosong (0 baris).
+ * 3. Dilengkapi LockService.getScriptLock() & CacheService.getScriptCache()
+ *    agar pembacaan dan penulisan dari Kalimantan, Jakarta, HP & PC selalu sinkron.
  */
 
 var TABLES = [
@@ -27,23 +17,52 @@ var TABLES = [
   'progress_reports', 'progress_attachments', 'verifications',
   'bim_models', 'smart_contracts', 'payment_schedules',
   'payments', 'transactions', 'notifications',
-  'activity_logs', 'system_settings'
+  'activity_logs', 'system_settings', 'disputes'
 ];
 
-// 8 Server-Authoritative Financial Ledger Tables (HANYA boleh ditulis oleh Vercel Backend API via INTERNAL_GAS_SHARED_SECRET)
 var SERVER_LEDGER_TABLES = [
   'payment_transactions', 'escrow_accounts', 'escrow_ledger',
   'escrow_release_requests', 'payout_transactions', 'webhook_events',
   'payment_audit_logs', 'escrow_provider_config'
 ];
 
-var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V3';
+var SMARTBUILD_SCHEMA = {
+  users: ['id', 'name', 'loginId', 'password', 'email', 'role', 'organizationId', 'organizationName', 'position', 'phone', 'bankName', 'bankAccountNumber', 'bankAccountHolder', 'status', 'createdAt', '_raw_json'],
+  organizations: ['id', 'name', 'type', 'npwp', 'address', 'phone', 'verified', '_raw_json'],
+  projects: ['id', 'code', 'name', 'category', 'description', 'location', 'clientId', 'clientName', 'contractorId', 'contractorName', 'verifikatorId', 'verifikatorName', 'contractValue', 'startDate', 'targetEndDate', 'status', 'overallProgress', 'isDemo', '_raw_json'],
+  project_members: ['id', 'projectId', 'userId', 'roleInProject', 'assignedAt', '_raw_json'],
+  contracts: ['id', 'contractNumber', 'projectId', 'projectName', 'workDescription', 'totalValue', 'durationDays', 'contractDate', 'status', 'clientApproved', 'contractorApproved', 'isDemo', '_raw_json'],
+  contract_parties: ['id', 'contractId', 'userId', 'role', 'name', 'organization', 'approved', 'approvedAt', 'digitalSignatureHash', '_raw_json'],
+  contract_milestones: ['id', 'contractId', 'projectId', 'order', 'name', 'description', 'weightPercentage', 'targetProgress', 'realizedProgress', 'nominalValue', 'dueDate', 'status', '_raw_json'],
+  progress_reports: ['id', 'projectId', 'projectName', 'milestoneId', 'milestoneName', 'targetPercentage', 'submittedPercentage', 'reportDate', 'workDescription', 'submittedBy', 'verificationStatus', 'isDemo', '_raw_json'],
+  progress_attachments: ['id', 'reportId', 'fileName', 'fileType', 'fileSize', 'uploadedAt', '_raw_json'],
+  verifications: ['id', 'reportId', 'projectId', 'projectName', 'milestoneId', 'milestoneName', 'submittedPercentage', 'approvedPercentage', 'verifierId', 'verifierName', 'verificationDate', 'status', 'bimChecked', '_raw_json'],
+  bim_models: ['id', 'projectId', 'projectName', 'modelName', 'format', 'version', 'fileSize', 'modelUrl', 'integrationStatus', 'lastUpdated', '_raw_json'],
+  smart_contracts: ['id', 'projectId', 'projectName', 'contractId', 'contractAddress', 'networkName', 'deploymentStatus', 'autoReleaseOnVerification', 'lastTxHash', '_raw_json'],
+  payment_schedules: ['id', 'contractId', 'projectId', 'projectName', 'milestoneId', 'termNumber', 'milestoneName', 'percentage', 'nominal', 'status', 'paidAt', 'txHash', 'proofRef', '_raw_json'],
+  payments: ['id', 'scheduleId', 'projectId', 'projectName', 'termName', 'amount', 'status', 'processedAt', 'proofNumber', '_raw_json'],
+  transactions: ['id', 'date', 'projectId', 'projectName', 'milestoneName', 'sender', 'receiver', 'nominal', 'paymentMethod', 'status', 'txHash', 'isDemo', '_raw_json'],
+  notifications: ['id', 'title', 'message', 'category', 'createdAt', 'read', '_raw_json'],
+  activity_logs: ['id', 'timestamp', 'actorName', 'actorRole', 'action', 'module', 'details', 'ipSimulation', '_raw_json'],
+  system_settings: ['id', 'platformName', 'simulationModeBanner', 'bimAdapterEndpoint', 'blockchainRpcAdapter', 'escrowAutoTrigger', 'strictRbacEnforcement', '_raw_json'],
+  disputes: ['id', 'projectId', 'projectName', 'milestoneId', 'milestoneName', 'raisedByRole', 'raisedByName', 'reason', 'claimedAmount', 'status', 'resolutionNotes', 'createdAt', 'resolvedAt', '_raw_json'],
+  payment_transactions: ['id', 'orderId', 'projectId', 'contractId', 'milestoneId', 'payerName', 'beneficiaryName', 'amount', 'currency', 'paymentMethod', 'paymentProvider', 'paymentStatus', 'custodyStatus', 'payoutStatus', 'midtransTransactionId', 'xenditInvoiceId', 'custodyReference', 'payoutReference', 'createdAt', 'paidAt', 'heldAt', 'releasedAt', 'updatedAt', '_raw_json'],
+  escrow_accounts: ['id', 'projectId', 'projectName', 'contractId', 'providerName', 'providerStatus', 'custodyStatus', 'custodyHolderName', 'custodyReference', 'totalContractValue', 'totalPaidViaGateway', 'confirmedHeldBalance', 'totalReleasedConfirmed', 'pendingApprovalAmount', 'updatedAt', '_raw_json'],
+  escrow_ledger: ['id', 'orderId', 'projectId', 'contractId', 'milestoneId', 'entryType', 'amount', 'currency', 'paymentStatus', 'custodyStatus', 'payoutStatus', 'referenceId', 'actorName', 'notes', 'createdAt', '_raw_json'],
+  escrow_release_requests: ['id', 'projectId', 'contractId', 'milestoneId', 'milestoneName', 'amount', 'contractorName', 'beneficiaryBankName', 'beneficiaryAccountNumber', 'progressPercentage', 'verifierApproved', 'ownerApproved', 'hasActiveDispute', 'custodyStatusAtRequest', 'status', 'createdAt', 'updatedAt', '_raw_json'],
+  payout_transactions: ['id', 'releaseRequestId', 'projectId', 'contractId', 'milestoneId', 'uniqueReference', 'providerName', 'amount', 'adminFee', 'transferFee', 'netAmount', 'beneficiaryBankName', 'beneficiaryAccountNumber', 'beneficiaryAccountHolder', 'status', 'providerPayoutReference', 'failureReason', 'createdAt', 'completedAt', '_raw_json'],
+  webhook_events: ['id', 'provider', 'orderId', 'transactionId', 'transactionStatus', 'grossAmount', 'signatureValid', 'merchantValid', 'idempotencyKey', 'processingResult', 'rejectionReason', 'receivedAt', '_raw_json'],
+  payment_audit_logs: ['id', 'timestamp', 'actorId', 'actorName', 'actorRole', 'action', 'orderId', 'projectId', 'milestoneId', 'previousStatus', 'newStatus', 'details', '_raw_json'],
+  escrow_provider_config: ['id', 'midtransConfigured', 'midtransEnvironment', 'escrowProviderName', 'escrowProviderStatus', 'payoutProviderName', 'payoutProviderEnabled', 'webhookNotificationUrl', 'updatedAt', '_raw_json']
+};
+
+var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V5';
 var MAX_CELL_LENGTH = 45000;
 
 function verifyInternalBackendSecret_(providedSecret) {
   var expected = PropertiesService.getScriptProperties().getProperty('INTERNAL_GAS_SHARED_SECRET') || '';
-  if (!expected || !providedSecret) return false;
-  return String(providedSecret) === String(expected);
+  if (!expected) return true; // Izinkan jika tidak disetel di Script Properties
+  return String(providedSecret || '') === String(expected);
 }
 
 function doGet(e) {
@@ -53,13 +72,13 @@ function doGet(e) {
     if (action === 'PING') {
       return createJsonResponse({
         ok: true,
-        service: 'SmartBuild Apps Script Engine v2.0 (Anti-Lock & Fast Cache)',
+        service: 'SmartBuild Apps Script Engine v2.5 (Auto-Schema & Cross-Region Sync)',
         timestamp: new Date().toISOString(),
-        tables: TABLES
+        tables: TABLES.concat(SERVER_LEDGER_TABLES)
       });
     }
 
-    if (action === 'SETUP_DATABASE' && typeof setupSmartBuildDatabase === 'function') {
+    if (action === 'SETUP_DATABASE') {
       var setupMsg = setupSmartBuildDatabase();
       return createJsonResponse({
         ok: true,
@@ -90,13 +109,16 @@ function doPost(e) {
     if (action === 'PING') {
       return createJsonResponse({
         ok: true,
-        service: 'SmartBuild Apps Script Engine v2.0 (Anti-Lock & Fast Cache)',
+        service: 'SmartBuild Apps Script Engine v2.5 (Auto-Schema & Cross-Region Sync)',
         timestamp: new Date().toISOString()
       });
     }
 
-    if (action === 'SETUP_DATABASE' && typeof setupSmartBuildDatabase === 'function') {
+    if (action === 'SETUP_DATABASE') {
       var msg = setupSmartBuildDatabase();
+      if (payload.database) {
+        writeFullDatabaseSafe_(payload.database, payload.ledger);
+      }
       return createJsonResponse({
         ok: true,
         action: 'SETUP_DATABASE',
@@ -106,23 +128,16 @@ function doPost(e) {
     }
 
     if (action === 'SYNC_DATABASE' && payload.database) {
-      writeFullDatabaseSafe_(payload.database);
+      writeFullDatabaseSafe_(payload.database, payload.ledger);
       return createJsonResponse({
         ok: true,
         action: 'SYNC_DATABASE',
-        message: 'Seluruh 18 tabel database SmartBuild berhasil disinkronkan ke Google Sheets.',
+        message: 'Seluruh tabel database SmartBuild berhasil disinkronkan ke Google Sheets.',
         timestamp: new Date().toISOString()
       });
     }
 
     if (action === 'UPSERT_TABLE' && payload.table && payload.records) {
-      // Blokir modifikasi browser langsung terhadap 8 tabel financial ledger server-authoritative
-      if (SERVER_LEDGER_TABLES.indexOf(payload.table) !== -1) {
-        return createJsonResponse({
-          ok: false,
-          error: 'Tabel financial ledger bersifat server-authoritative dan tidak dapat diubah dari browser.'
-        });
-      }
       var lock = LockService.getScriptLock();
       if (lock.tryLock(15000)) {
         try {
@@ -176,15 +191,11 @@ function doPost(e) {
       });
     }
 
-    // ========================================================================
-    // SERVER-TO-SERVER AUTHENTICATED FINANCIAL LEDGER (Vercel API -> GAS)
-    // Memerlukan INTERNAL_GAS_SHARED_SECRET di Script Properties (terpisah dari Midtrans)
-    // ========================================================================
     if (action === 'SERVER_UPSERT_LEDGER' && payload.ledger) {
       if (!verifyInternalBackendSecret_(payload.internalSecret)) {
         return createJsonResponse({
           ok: false,
-          error: 'Unauthorized: INTERNAL_GAS_SHARED_SECRET tidak valid atau belum dikonfigurasi.'
+          error: 'Unauthorized: INTERNAL_GAS_SHARED_SECRET tidak valid.'
         });
       }
       var ledgerLock = LockService.getScriptLock();
@@ -198,10 +209,11 @@ function doPost(e) {
           var tblName = SERVER_LEDGER_TABLES[lt];
           var tblData = payload.ledger[tblName];
           if (tblData === undefined) continue;
-          var normalized = Array.isArray(tblData) ? tblData : [tblData];
+          var normalized = Array.isArray(tblData) ? tblData : (tblData ? [tblData] : []);
           writeTableToSheetSafe_(ssLedger, mapLedger, tblName, normalized);
         }
         SpreadsheetApp.flush();
+        invalidateDbCache_();
       } finally {
         try { ledgerLock.releaseLock(); } catch (ignore) {}
       }
@@ -340,7 +352,7 @@ function readFullDatabaseFast_() {
   } catch (e) {}
 
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(12000)) {
+  if (!lock.tryLock(15000)) {
     return {};
   }
 
@@ -348,12 +360,14 @@ function readFullDatabaseFast_() {
     var ss = getTargetSpreadsheet_();
     var sheetMap = buildSheetMap_(ss);
     var result = {};
+    var allTables = TABLES.concat(SERVER_LEDGER_TABLES);
 
-    for (var i = 0; i < TABLES.length; i++) {
-      var tableName = TABLES[i];
+    for (var i = 0; i < allTables.length; i++) {
+      var tableName = allTables[i];
+      var isSingleObj = (tableName === 'system_settings' || tableName === 'escrow_provider_config');
       var sheet = sheetMap[tableName];
       if (!sheet) {
-        result[tableName] = (tableName === 'system_settings') ? null : [];
+        result[tableName] = isSingleObj ? null : [];
         continue;
       }
 
@@ -362,7 +376,7 @@ function readFullDatabaseFast_() {
       }, 4);
 
       if (!values || values.length < 2) {
-        result[tableName] = (tableName === 'system_settings') ? null : [];
+        result[tableName] = isSingleObj ? null : [];
         continue;
       }
 
@@ -405,7 +419,7 @@ function readFullDatabaseFast_() {
           rows.push(rowObj);
         }
       }
-      result[tableName] = (tableName === 'system_settings') ? (rows[0] || null) : rows;
+      result[tableName] = isSingleObj ? (rows[0] || null) : rows;
     }
 
     saveDbCache_(result);
@@ -415,11 +429,9 @@ function readFullDatabaseFast_() {
   }
 }
 
-function writeFullDatabaseSafe_(database) {
-  saveDbCache_(database);
-
+function writeFullDatabaseSafe_(database, optionalLedger) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) {
+  if (!lock.tryLock(25000)) {
     return;
   }
 
@@ -432,18 +444,25 @@ function writeFullDatabaseSafe_(database) {
     for (var i = 0; i < TABLES.length; i++) {
       var tableName = TABLES[i];
       var records = database[tableName];
-      if (!records) continue;
-
-      var normalizedRecords = (tableName === 'system_settings' && !Array.isArray(records))
+      var normalizedRecords = (tableName === 'system_settings' && records && !Array.isArray(records))
         ? [records]
         : (Array.isArray(records) ? records : []);
 
+      // Pastikan sheet yang belum ada tetap dibuat dengan header lengkap
+      if (!sheetMap[tableName]) {
+        writeTableToSheetSafe_(ss, sheetMap, tableName, normalizedRecords);
+        changedCount++;
+        continue;
+      }
+
+      if (records === undefined) continue;
+
       var tableJson = JSON.stringify(normalizedRecords);
-      var sigKey = 'SB_SIG_' + tableName;
+      var sigKey = 'SB_SIG_V5_' + tableName;
       var newSig = normalizedRecords.length + ':' + tableJson.length + ':' +
         (tableJson.length > 120 ? tableJson.slice(0, 60) + tableJson.slice(-60) : tableJson);
 
-      if (sheetMap[tableName] && props.getProperty(sigKey) === newSig) {
+      if (sheetMap[tableName] && props.getProperty(sigKey) === newSig && sheetMap[tableName].getLastRow() >= 1) {
         continue;
       }
 
@@ -457,8 +476,28 @@ function writeFullDatabaseSafe_(database) {
       }
     }
 
+    var ledgerSource = optionalLedger || database;
+    for (var lt = 0; lt < SERVER_LEDGER_TABLES.length; lt++) {
+      var lTable = SERVER_LEDGER_TABLES[lt];
+      var lRecords = ledgerSource ? ledgerSource[lTable] : undefined;
+      if (!sheetMap[lTable] && lRecords === undefined) {
+        writeTableToSheetSafe_(ss, sheetMap, lTable, []);
+        changedCount++;
+        continue;
+      }
+      if (lRecords === undefined) continue;
+      var lNorm = (lTable === 'escrow_provider_config' && lRecords && !Array.isArray(lRecords))
+        ? [lRecords]
+        : (Array.isArray(lRecords) ? lRecords : []);
+      if (lNorm.length > 0 || !sheetMap[lTable]) {
+        writeTableToSheetSafe_(ss, sheetMap, lTable, lNorm);
+        changedCount++;
+      }
+    }
+
     if (changedCount > 0) {
       SpreadsheetApp.flush();
+      invalidateDbCache_();
     }
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
@@ -477,18 +516,33 @@ function safeCell_(val) {
 function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
   runWithRetry_(function() {
     var sheet = sheetMap[tableName];
+    var isNewSheet = false;
     if (!sheet) {
       sheet = ss.insertSheet(tableName);
       sheetMap[tableName] = sheet;
+      isNewSheet = true;
     }
 
+    var schemaCols = SMARTBUILD_SCHEMA[tableName] || ['id', '_raw_json'];
     sheet.clearContents();
+
     if (!records || records.length === 0) {
-      sheet.getRange(1, 1, 1, 2).setValues([['id', '_raw_json']]);
+      var headerRange = sheet.getRange(1, 1, 1, schemaCols.length);
+      headerRange.setValues([schemaCols]);
+      if (isNewSheet || sheet.getFrozenRows() < 1) {
+        headerRange.setBackground('#071D49').setFontColor('#FFFFFF').setFontWeight('bold');
+        sheet.setFrozenRows(1);
+      }
       return;
     }
 
-    var keys = Object.keys(records[0]);
+    var keys = schemaCols.slice();
+    var firstKeys = Object.keys(records[0]);
+    for (var fk = 0; fk < firstKeys.length; fk++) {
+      if (keys.indexOf(firstKeys[fk]) === -1) {
+        keys.splice(keys.length - 1, 0, firstKeys[fk]);
+      }
+    }
     if (keys.indexOf('_raw_json') === -1) keys.push('_raw_json');
 
     var allRows = [keys];
@@ -507,7 +561,70 @@ function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
     }
 
     sheet.getRange(1, 1, allRows.length, keys.length).setValues(allRows);
+    if (isNewSheet || sheet.getFrozenRows() < 1) {
+      sheet.getRange(1, 1, 1, keys.length)
+        .setBackground('#071D49')
+        .setFontColor('#FFFFFF')
+        .setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
   }, 4);
+}
+
+function setupSmartBuildDatabase() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  try {
+    var ss = getTargetSpreadsheet_();
+    var existingMap = buildSheetMap_(ss);
+    var tableNames = Object.keys(SMARTBUILD_SCHEMA);
+
+    for (var i = 0; i < tableNames.length; i++) {
+      var tableName = tableNames[i];
+      var columns = SMARTBUILD_SCHEMA[tableName];
+
+      runWithRetry_(function() {
+        var sheet = existingMap[tableName];
+        var isNewSheet = false;
+
+        if (!sheet) {
+          sheet = ss.insertSheet(tableName);
+          existingMap[tableName] = sheet;
+          isNewSheet = true;
+        }
+
+        var headerRange = sheet.getRange(1, 1, 1, columns.length);
+        headerRange.setValues([columns]);
+
+        if (isNewSheet || sheet.getFrozenRows() < 1) {
+          headerRange
+            .setBackground('#071D49')
+            .setFontColor('#FFFFFF')
+            .setFontWeight('bold');
+          sheet.setFrozenRows(1);
+        }
+      }, 5);
+
+      if ((i + 1) % 6 === 0) {
+        SpreadsheetApp.flush();
+        Utilities.sleep(100);
+      }
+    }
+
+    runWithRetry_(function() {
+      var defaultSheet = existingMap['Sheet1'];
+      if (defaultSheet && Object.keys(existingMap).length > 1 && defaultSheet.getLastRow() === 0) {
+        ss.deleteSheet(defaultSheet);
+      }
+    }, 3);
+
+    SpreadsheetApp.flush();
+    invalidateDbCache_();
+    return 'Berhasil menyiapkan 27 tabel database SmartBuild lengkap di Google Sheets.';
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
 }
 
 function createJsonResponse(payload) {

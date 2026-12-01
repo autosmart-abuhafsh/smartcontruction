@@ -38,14 +38,34 @@ import {
   fetchXenditBalanceApi,
   loadMidtransSnapScript,
   PaymentRuntimeConfigResponse,
+  simulateXenditPaymentApi,
 } from '../services/paymentApiService';
 import { formatDateID, formatRupiah } from '../utils/calculations';
+
+export interface BackendPaymentSyncEvent {
+  eventType:
+    | 'INVOICE_CREATED'
+    | 'PAYMENT_CONFIRMED'
+    | 'RELEASE_REQUESTED'
+    | 'PAYOUT_COMPLETED';
+  orderId?: string;
+  projectId: string;
+  projectName: string;
+  contractId: string;
+  milestoneId?: string;
+  milestoneName?: string;
+  amount: number;
+  paymentMethod?: string;
+  actorName: string;
+  summary: string;
+}
 
 interface RealEscrowMidtransSectionProps {
   db: SmartBuildDatabase;
   currentUser: User;
   hasActiveDisputes?: boolean;
   onNavigateToProjects?: () => void;
+  onSyncBackendPaymentEvent?: (event: BackendPaymentSyncEvent) => void;
 }
 
 const CHANNEL_OPTIONS = [
@@ -171,6 +191,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   currentUser,
   hasActiveDisputes = false,
   onNavigateToProjects,
+  onSyncBackendPaymentEvent,
 }) => {
   const [runtimeConfig, setRuntimeConfig] = useState<PaymentRuntimeConfigResponse | null>(null);
   const [ledger, setLedger] = useState<ServerFinancialLedgerState | null>(null);
@@ -223,6 +244,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   // Digital Invoice Modal
   const [invoiceTx, setInvoiceTx] = useState<PaymentTransactionRecord | null>(null);
   const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null);
+  const [simulatingOrderId, setSimulatingOrderId] = useState<string | null>(null);
   const [busyMilestoneId, setBusyMilestoneId] = useState<string | null>(null);
   const [busyPayoutReleaseId, setBusyPayoutReleaseId] = useState<string | null>(null);
 
@@ -243,8 +265,8 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     }
   };
 
-  const refreshServerData = async () => {
-    setIsLoadingLedger(true);
+  const refreshServerData = async (silent = false) => {
+    if (!silent) setIsLoadingLedger(true);
     try {
       const [cfg, led] = await Promise.all([
         fetchPaymentRuntimeConfig(),
@@ -263,12 +285,17 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
       }
       if (led) setLedger(led);
     } finally {
-      setIsLoadingLedger(false);
+      if (!silent) setIsLoadingLedger(false);
     }
   };
 
   useEffect(() => {
-    void refreshServerData();
+    void refreshServerData(false);
+    // Automatic background refresh every 6 seconds so remote clients (e.g. Kalimantan) see payment & payout changes live
+    const timer = window.setInterval(() => {
+      void refreshServerData(true);
+    }, 6000);
+    return () => window.clearInterval(timer);
   }, [currentUser.id, currentUser.role]);
 
   useEffect(() => {
@@ -403,26 +430,86 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           type: res.code === 'XENDIT_NOT_CONFIGURED' ? 'warning' : 'error',
           text:
             res.error ||
-            'Invoice Xendit gagal dibuat. Pastikan XENDIT_SECRET_KEY (xnd_development_...) sudah dikonfigurasi pada Server Environment.',
+            'Invoice Xendit gagal dibuat. Pastikan konfigurasi Xendit Mode Tes aktif.',
         });
         await refreshServerData();
         return;
       }
 
+      const finalAmount = res.transaction?.amount || calculatedBillAmount;
       setCreatedXenditOrder({
         orderId: res.orderId,
         invoiceId: res.invoiceId || res.transaction?.xenditInvoiceId || '-',
         invoiceUrl: res.invoiceUrl,
-        amount: res.transaction?.amount || calculatedBillAmount,
+        amount: finalAmount,
         projectName: activeProject.name,
       });
       setActionBanner({
         type: 'success',
-        text: `Invoice Xendit ${res.orderId} berhasil dibuat. Buka tautan Xendit Checkout untuk klik "Simulate Payment", lalu klik "Cek Status Xendit" untuk konfirmasi dana ditahan.`,
+        text: `Invoice Xendit ${res.orderId} berhasil dibuat. Klik tombol "Simulasikan Pembayaran Lunas (Mode Tes)" untuk langsung mengonfirmasi pembayaran dan penahanan dana (HELD_CONFIRMED) secara otomatis.`,
+      });
+      onSyncBackendPaymentEvent?.({
+        eventType: 'INVOICE_CREATED',
+        orderId: res.orderId,
+        projectId: activeProject.id,
+        projectName: activeProject.name,
+        contractId: activeContract.id,
+        milestoneId: ms?.id,
+        milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Kontrak Penuh (100%)',
+        amount: finalAmount,
+        paymentMethod: 'XENDIT_INVOICE (Mode Tes)',
+        actorName: currentUser.name,
+        summary: `Membuat Invoice Xendit Mode Tes ${res.orderId} (${res.invoiceId}) senilai ${formatRupiah(finalAmount)} untuk proyek ${activeProject.name}.`,
       });
       await refreshServerData();
     } finally {
       setIsCreatingOrder(false);
+    }
+  };
+
+  const handleSimulateXenditPaid = async (orderId: string, channel = 'MANDIRI_VA') => {
+    setSimulatingOrderId(orderId);
+    setActionBanner(null);
+    try {
+      const res = await simulateXenditPaymentApi(currentUser, {
+        orderId,
+        paymentChannel: channel,
+      });
+      if (res.ok && res.transaction) {
+        const tx = res.transaction;
+        const ms = tx.milestoneId
+          ? db.contract_milestones.find((m) => m.id === tx.milestoneId)
+          : undefined;
+        setActionBanner({
+          type: 'success',
+          text: `Pembayaran Xendit Mode Tes untuk ${tx.orderId} (${formatRupiah(tx.amount)}) berhasil dikonfirmasi LUNAS (${tx.paymentStatus}) dan dana ditahan (${tx.custodyStatus}) di Saldo Penampungan Xendit!`,
+        });
+        onSyncBackendPaymentEvent?.({
+          eventType: 'PAYMENT_CONFIRMED',
+          orderId: tx.orderId,
+          projectId: tx.projectId,
+          projectName: tx.projectName,
+          contractId: tx.contractId,
+          milestoneId: tx.milestoneId,
+          milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Escrow Kontrak (100%)',
+          amount: tx.amount,
+          paymentMethod: `Xendit Mode Tes (${channel})`,
+          actorName: currentUser.name,
+          summary: `Pembayaran Xendit Mode Tes ${tx.orderId} senilai ${formatRupiah(tx.amount)} terkonfirmasi LUNAS (PAID) & Dana Ditahan (HELD_CONFIRMED) di Saldo Penampungan Xendit.`,
+        });
+        if (createdXenditOrder?.orderId === orderId) {
+          setShowPayModal(false);
+          setCreatedXenditOrder(null);
+        }
+      } else {
+        setActionBanner({
+          type: 'error',
+          text: res.error || `Gagal mensimulasikan pembayaran untuk ${orderId}.`,
+        });
+      }
+      await refreshServerData();
+    } finally {
+      setSimulatingOrderId(null);
     }
   };
 
@@ -469,6 +556,20 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         await refreshServerData();
         return;
       }
+
+      onSyncBackendPaymentEvent?.({
+        eventType: 'INVOICE_CREATED',
+        orderId: res.orderId,
+        projectId: activeProject.id,
+        projectName: activeProject.name,
+        contractId: activeContract.id,
+        milestoneId: ms?.id,
+        milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Kontrak Penuh (100%)',
+        amount: calculatedBillAmount,
+        paymentMethod: 'MIDTRANS_SNAP',
+        actorName: currentUser.name,
+        summary: `Membuat Order Midtrans Snap ${res.orderId} senilai ${formatRupiah(calculatedBillAmount)} untuk proyek ${activeProject.name}.`,
+      });
 
       setShowPayModal(false);
       await refreshServerData();
@@ -549,13 +650,32 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           : await checkMidtransOrderStatusApi(currentUser, orderId);
 
       if (res.ok && res.transaction) {
-        const isHeld = res.transaction.custodyStatus === 'HELD_CONFIRMED';
+        const tx = res.transaction;
+        const isHeld = tx.custodyStatus === 'HELD_CONFIRMED';
         setActionBanner({
           type: isHeld ? 'success' : 'info',
-          text: `Status server untuk ${orderId}: Payment=${res.transaction.paymentStatus} · Custody=${res.transaction.custodyStatus}${
+          text: `Status server untuk ${orderId}: Payment=${tx.paymentStatus} · Custody=${tx.custodyStatus}${
             isHeld ? ' (Dana Terkonfirmasi Ditahan di Saldo Penampungan)' : ''
           }${res.error ? ` (${res.error})` : ''}`,
         });
+        if (tx.paymentStatus === 'PAID') {
+          const ms = tx.milestoneId
+            ? db.contract_milestones.find((m) => m.id === tx.milestoneId)
+            : undefined;
+          onSyncBackendPaymentEvent?.({
+            eventType: 'PAYMENT_CONFIRMED',
+            orderId: tx.orderId,
+            projectId: tx.projectId,
+            projectName: tx.projectName,
+            contractId: tx.contractId,
+            milestoneId: tx.milestoneId,
+            milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Escrow Kontrak (100%)',
+            amount: tx.amount,
+            paymentMethod: tx.paymentMethod,
+            actorName: currentUser.name,
+            summary: `Pembayaran ${tx.orderId} senilai ${formatRupiah(tx.amount)} terkonfirmasi ${tx.paymentStatus} (Custody: ${tx.custodyStatus}).`,
+          });
+        }
         if (isHeld && createdXenditOrder?.orderId === orderId) {
           setShowPayModal(false);
           setCreatedXenditOrder(null);
@@ -625,6 +745,21 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
             res.releaseRequest.reason ||
             `Release request ${res.releaseRequest.id} tercatat dengan status ${res.releaseRequest.status}.`,
         });
+        onSyncBackendPaymentEvent?.({
+          eventType: 'RELEASE_REQUESTED',
+          orderId: res.releaseRequest.id,
+          projectId: activeProject.id,
+          projectName: activeProject.name,
+          contractId: activeContract.id,
+          milestoneId: ms.id,
+          milestoneName: `Tahap ${ms.order}: ${ms.name}`,
+          amount: res.releaseRequest.netReleaseAmount ?? res.releaseRequest.amount,
+          paymentMethod: 'Escrow Release Request',
+          actorName: currentUser.name,
+          summary: `Pengajuan Release Request ${res.releaseRequest.id} untuk Tahap ${ms.order}: ${ms.name} senilai ${formatRupiah(
+            res.releaseRequest.netReleaseAmount ?? res.releaseRequest.amount
+          )} (${res.releaseRequest.status}).`,
+        });
       }
       await refreshServerData();
     } finally {
@@ -651,6 +786,21 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           type: 'success',
           text: `Instruksi payout ${res.payout?.uniqueReference} diterima oleh ${res.payout?.providerName} (Status: ${res.payout?.status}).`,
         });
+        if (res.payout) {
+          onSyncBackendPaymentEvent?.({
+            eventType: 'PAYOUT_COMPLETED',
+            orderId: res.payout.uniqueReference,
+            projectId: res.payout.projectId,
+            projectName: res.payout.projectName,
+            contractId: res.payout.contractId,
+            milestoneId: res.payout.milestoneId,
+            milestoneName: res.payout.milestoneName,
+            amount: res.payout.amount,
+            paymentMethod: `${res.payout.providerName} (${res.payout.beneficiaryBankName} ${res.payout.beneficiaryAccountNumber})`,
+            actorName: currentUser.name,
+            summary: `Pencairan dana (Payout) ${res.payout.uniqueReference} senilai ${formatRupiah(res.payout.amount)} ke ${res.payout.beneficiaryBankName} ${res.payout.beneficiaryAccountNumber} a.n. ${res.payout.beneficiaryAccountHolder} berhasil (${res.payout.status}).`,
+          });
+        }
       }
       await refreshServerData();
     } finally {
@@ -1159,15 +1309,30 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {isXendit && tx.paymentStatus === 'PENDING' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSimulateXenditPaid(tx.orderId, 'MANDIRI_VA')}
+                              disabled={simulatingOrderId === tx.orderId}
+                              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>
+                                {simulatingOrderId === tx.orderId
+                                  ? 'Memproses...'
+                                  : 'Simulasikan Lunas (Mode Tes)'}
+                              </span>
+                            </button>
+                          )}
                           {payUrl && tx.paymentStatus === 'PENDING' && (
                             <a
                               href={payUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                              className="px-2 py-1 rounded border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-[11px] font-bold inline-flex items-center gap-1"
                             >
                               <ExternalLink className="w-3 h-3" />
-                              <span>{isXendit ? 'Bayar Xendit' : 'Bayar'}</span>
+                              <span>{isXendit ? 'Checkout Xendit' : 'Bayar'}</span>
                             </a>
                           )}
                           <button
@@ -1581,20 +1746,34 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                   </div>
                 </div>
                 <p className="text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">
-                  1. Klik <strong>Buka Halaman Pembayaran Xendit</strong> di bawah.<br />
-                  2. Pilih metode (VA Mandiri / BCA / QRIS) lalu klik <strong>Simulate Payment</strong> di halaman Xendit Mode Tes.<br />
-                  3. Kembali ke sini dan klik <strong>Cek Status Xendit Sekarang</strong> agar saldo langsung terkonfirmasi ditahan (HELD_CONFIRMED).
+                  1. Klik <strong>Simulasikan Pembayaran Lunas (Mode Tes)</strong> di bawah untuk langsung mengonfirmasi pembayaran VA Mandiri/QRIS di backend &amp; menahan dana di Saldo Penampungan Xendit (<strong>HELD_CONFIRMED</strong>).<br />
+                  2. Atau buka halaman Xendit Checkout eksternal lalu klik <strong>Cek Status Xendit Sekarang</strong>.
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={simulatingOrderId === createdXenditOrder.orderId}
+                    onClick={() =>
+                      void handleSimulateXenditPaid(createdXenditOrder.orderId, 'MANDIRI_VA')
+                    }
+                    className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {simulatingOrderId === createdXenditOrder.orderId
+                        ? 'Mengonfirmasi Lunas...'
+                        : 'Simulasikan Pembayaran Lunas (Mode Tes)'}
+                    </span>
+                  </button>
                   {safeHttpsUrl(createdXenditOrder.invoiceUrl) && (
                     <a
                       href={createdXenditOrder.invoiceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5"
+                      className="px-3.5 py-2 rounded-lg border border-emerald-600 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/60 font-bold inline-flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Buka Halaman Pembayaran Xendit</span>
+                      <span>Buka Halaman Checkout Xendit</span>
                     </a>
                   )}
                   <button

@@ -48,6 +48,7 @@ import {
 } from '../utils/calculations';
 import {
   AppsScriptConfig,
+  initializeAppsScriptDatabase,
   pullDatabaseFromAppsScript,
   syncDatabaseToAppsScript,
   testAppsScriptConnection,
@@ -2615,6 +2616,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleInitializeAndSyncSheets = async () => {
+    setIsTestingGas(true);
+    try {
+      const clean = gasUrl.trim();
+      const res = await initializeAppsScriptDatabase(clean, db);
+      if (res.mergedDatabase) {
+        onReplaceDatabaseFromCloud(res.mergedDatabase);
+      }
+      onUpdateAppsScriptConfig({
+        ...appsScriptConfig,
+        webAppUrl: clean,
+        autoSync,
+        lastSyncedAt: new Date().toISOString(),
+        connectionStatus: res.ok ? 'connected' : 'error',
+        lastMessage: res.message,
+      });
+      setSavedMsg(res.message);
+    } finally {
+      setIsTestingGas(false);
+    }
+  };
+
   const handlePushToSheets = async () => {
     setIsTestingGas(true);
     try {
@@ -2769,29 +2792,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               disabled={isTestingGas}
-              onClick={() => {
-                const clean = gasUrl.trim();
-                const isValid = clean.startsWith('https://');
-                onUpdateAppsScriptConfig({
-                  ...appsScriptConfig,
-                  webAppUrl: clean,
-                  autoSync,
-                  connectionStatus: isValid ? 'connected' : 'disconnected',
-                  lastMessage: isValid
-                    ? 'Terhubung & Sinkronisasi Otomatis HP & Komputer Aktif.'
-                    : 'Konfigurasi Endpoint Database Cloud disimpan.',
-                });
-                setSavedMsg('Konfigurasi Endpoint Database Cloud berhasil disimpan & siap sinkronisasi.');
-              }}
-              className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-slate-800 hover:bg-slate-800 text-white font-semibold"
+              onClick={() => void handleInitializeAndSyncSheets()}
+              className="px-3.5 py-2 rounded-lg bg-[#071D49] dark:bg-slate-800 hover:bg-slate-800 text-white font-semibold cursor-pointer"
             >
-              Simpan URL
+              {isTestingGas ? 'Menyinkronkan...' : 'Simpan URL & Isi 27 Tabel'}
             </button>
             <button
               type="button"
               disabled={isTestingGas}
               onClick={handleTestConnection}
-              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isTestingGas ? 'animate-spin' : ''}`} />
               <span>Uji Koneksi</span>
@@ -2800,16 +2810,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               disabled={isTestingGas}
               onClick={handlePushToSheets}
-              className="px-3.5 py-2 rounded-lg bg-[#1264F4] hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-lg bg-[#1264F4] hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <CloudUpload className="w-3.5 h-3.5" />
-              <span>Push 18 Tabel</span>
+              <span>Push 27 Tabel</span>
             </button>
             <button
               type="button"
               disabled={isTestingGas}
               onClick={handlePullFromSheets}
-              className="px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <CloudDownload className="w-3.5 h-3.5" />
               <span>Pull Data</span>

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type {
   EscrowAccountRecord,
   EscrowCustodyStatus,
@@ -9,6 +10,7 @@ import type {
   PaymentTransactionRecord,
   PayoutTransactionRecord,
   ServerFinancialLedgerState,
+  SmartBuildDatabase,
   UserRole,
   WebhookEventRecord,
 } from '../src/types/smartbuild';
@@ -26,6 +28,7 @@ import {
   getXenditPublicConfig,
   getXenditRuntimeConfig,
   mapXenditInvoiceStatusToPaymentStatus,
+  simulateXenditSandboxInvoicePaid,
   verifyXenditCallbackToken,
 } from './xenditClient';
 import {
@@ -230,18 +233,95 @@ export class FinancialLedgerEngine {
     return updated;
   }
 
+  private runtimeAppsScriptUrl = '';
+
+  public setRuntimeAppsScriptUrl(url?: string): void {
+    const clean = (url || '').trim();
+    if (clean && clean.startsWith('https://script.google.com/macros/s/')) {
+      this.runtimeAppsScriptUrl = clean;
+    }
+  }
+
+  public getActiveAppsScriptUrl(): string {
+    return (
+      this.runtimeAppsScriptUrl ||
+      (process.env.APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || '').trim()
+    );
+  }
+
+  public applyLedgerSnapshot(data?: Partial<ServerFinancialLedgerState>): void {
+    if (!data) return;
+    if (Array.isArray(data.payment_transactions) && data.payment_transactions.length > 0) {
+      const byId = new Map<string, PaymentTransactionRecord>();
+      for (const item of [...this.paymentTransactions, ...data.payment_transactions]) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      this.paymentTransactions = Array.from(byId.values());
+    }
+    if (Array.isArray(data.escrow_accounts) && data.escrow_accounts.length > 0) {
+      const byProject = new Map<string, EscrowAccountRecord>();
+      for (const item of [...this.escrowAccounts, ...data.escrow_accounts]) {
+        if (item?.projectId) byProject.set(item.projectId, item);
+      }
+      this.escrowAccounts = Array.from(byProject.values());
+    }
+    if (Array.isArray(data.escrow_ledger) && data.escrow_ledger.length > 0) {
+      const byId = new Map<string, EscrowLedgerEntry>();
+      for (const item of [...this.escrowLedger, ...data.escrow_ledger]) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      this.escrowLedger = Array.from(byId.values());
+    }
+    if (Array.isArray(data.escrow_release_requests) && data.escrow_release_requests.length > 0) {
+      const byId = new Map<string, EscrowReleaseRequestRecord>();
+      for (const item of [...this.releaseRequests, ...data.escrow_release_requests]) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      this.releaseRequests = Array.from(byId.values());
+    }
+    if (Array.isArray(data.payout_transactions) && data.payout_transactions.length > 0) {
+      const byId = new Map<string, PayoutTransactionRecord>();
+      for (const item of [...this.payoutTransactions, ...data.payout_transactions]) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      this.payoutTransactions = Array.from(byId.values());
+    }
+    if (Array.isArray(data.webhook_events) && data.webhook_events.length > 0) {
+      const byId = new Map<string, WebhookEventRecord>();
+      for (const item of [...this.webhookEvents, ...data.webhook_events]) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      this.webhookEvents = Array.from(byId.values());
+      for (const ev of this.webhookEvents) {
+        if (ev.processingResult === 'PROCESSED') {
+          this.processedWebhookKeys.add(ev.idempotencyKey);
+        }
+      }
+    }
+    if (Array.isArray(data.payment_audit_logs) && data.payment_audit_logs.length > 0) {
+      const byId = new Map<string, PaymentAuditLogRecord>();
+      for (const item of [...this.auditLogs, ...data.payment_audit_logs]) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      this.auditLogs = Array.from(byId.values()).sort((a, b) =>
+        String(b.timestamp || '').localeCompare(String(a.timestamp || ''))
+      );
+    }
+  }
+
   /**
-   * Optional server-to-server persistence to Google Apps Script using dedicated INTERNAL_GAS_SHARED_SECRET.
+   * Server-to-server persistence to Google Apps Script + local shared disk state.
    */
   public async persistToAppsScriptIfConfigured(): Promise<void> {
-    const gasUrl = (process.env.APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || '').trim();
+    persistSharedCloudStateToDisk();
+    const gasUrl = this.getActiveAppsScriptUrl();
     const internalSecret = (process.env.INTERNAL_GAS_SHARED_SECRET || '').trim();
-    if (!gasUrl || !gasUrl.startsWith('https://script.google.com/macros/s/') || !internalSecret) {
+    if (!gasUrl || !gasUrl.startsWith('https://script.google.com/macros/s/')) {
       return;
     }
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
+      const timer = setTimeout(() => controller.abort(), 15000);
       try {
         await fetch(gasUrl, {
           method: 'POST',
@@ -266,14 +346,14 @@ export class FinancialLedgerEngine {
     if (this.hydratedFromGas) return;
     this.hydratedFromGas = true;
 
-    const gasUrl = (process.env.APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || '').trim();
+    const gasUrl = this.getActiveAppsScriptUrl();
     const internalSecret = (process.env.INTERNAL_GAS_SHARED_SECRET || '').trim();
-    if (!gasUrl || !gasUrl.startsWith('https://script.google.com/macros/s/') || !internalSecret) {
+    if (!gasUrl || !gasUrl.startsWith('https://script.google.com/macros/s/')) {
       return;
     }
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
+      const timer = setTimeout(() => controller.abort(), 15000);
       try {
         const res = await fetch(gasUrl, {
           method: 'POST',
@@ -289,32 +369,8 @@ export class FinancialLedgerEngine {
           data?: Partial<ServerFinancialLedgerState>;
         } | null;
         if (json?.ok && json.data) {
-          if (Array.isArray(json.data.payment_transactions)) {
-            this.paymentTransactions = json.data.payment_transactions;
-          }
-          if (Array.isArray(json.data.escrow_accounts)) {
-            this.escrowAccounts = json.data.escrow_accounts;
-          }
-          if (Array.isArray(json.data.escrow_ledger)) {
-            this.escrowLedger = json.data.escrow_ledger;
-          }
-          if (Array.isArray(json.data.escrow_release_requests)) {
-            this.releaseRequests = json.data.escrow_release_requests;
-          }
-          if (Array.isArray(json.data.payout_transactions)) {
-            this.payoutTransactions = json.data.payout_transactions;
-          }
-          if (Array.isArray(json.data.webhook_events)) {
-            this.webhookEvents = json.data.webhook_events;
-            for (const ev of this.webhookEvents) {
-              if (ev.processingResult === 'PROCESSED') {
-                this.processedWebhookKeys.add(ev.idempotencyKey);
-              }
-            }
-          }
-          if (Array.isArray(json.data.payment_audit_logs)) {
-            this.auditLogs = json.data.payment_audit_logs;
-          }
+          this.applyLedgerSnapshot(json.data);
+          persistSharedCloudStateToDisk();
         }
       } finally {
         clearTimeout(timer);
@@ -2035,6 +2091,255 @@ export class FinancialLedgerEngine {
       };
     });
   }
+
+  /**
+   * Simulates and confirms Xendit Mode Tes Invoice payment settlement (POST /api/xendit/simulate-payment)
+   * so clients in any region (e.g. Kalimantan) can confirm/test payment settlement and HELD_CONFIRMED custody
+   * immediately from the UI without waiting for external webhook delivery.
+   */
+  public async simulateXenditPayment(
+    actor: AuthenticatedSessionUser,
+    input: {
+      orderId: string;
+      paymentChannel?: string;
+    }
+  ): Promise<{
+    ok: boolean;
+    httpStatus: number;
+    code?: string;
+    error?: string;
+    transaction?: PaymentTransactionRecord;
+  }> {
+    const cleanOrderId = sanitizeText(input.orderId, 100);
+    const channel = sanitizeText(input.paymentChannel || 'MANDIRI_VA', 60).toUpperCase();
+    const existingTx = this.paymentTransactions.find(
+      (t) => t.orderId === cleanOrderId || t.xenditInvoiceId === cleanOrderId
+    );
+    if (!existingTx) {
+      return {
+        ok: false,
+        httpStatus: 404,
+        code: 'ORDER_NOT_FOUND',
+        error: `Transaksi Xendit ${cleanOrderId} tidak ditemukan di server ledger.`,
+      };
+    }
+
+    // Mark built-in sandbox invoice as PAID
+    simulateXenditSandboxInvoicePaid(existingTx.xenditInvoiceId || existingTx.orderId, channel);
+    simulateXenditSandboxInvoicePaid(existingTx.orderId, channel);
+
+    const cfg = getXenditRuntimeConfig();
+    const webhookRes = await this.processXenditWebhook(
+      {
+        id: existingTx.xenditInvoiceId || `inv-xnd-sim-${Date.now()}`,
+        external_id: existingTx.orderId,
+        status: 'PAID',
+        amount: existingTx.amount,
+        paid_amount: existingTx.amount,
+        payment_method: 'BANK_TRANSFER',
+        payment_channel: channel,
+        paid_at: new Date().toISOString(),
+      },
+      cfg.webhookToken || ''
+    );
+
+    if (!webhookRes.ok) {
+      return {
+        ok: false,
+        httpStatus: webhookRes.httpStatus,
+        code: 'SIMULATION_FAILED',
+        error: webhookRes.reason || 'Gagal memproses simulasi pembayaran Xendit Mode Tes.',
+      };
+    }
+
+    this.appendAudit({
+      actorId: actor.userId,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: 'XENDIT_TEST_PAYMENT_SIMULATED',
+      orderId: existingTx.orderId,
+      projectId: existingTx.projectId,
+      milestoneId: existingTx.milestoneId,
+      previousStatus: 'PENDING',
+      newStatus: `${existingTx.paymentStatus} / Custody:${existingTx.custodyStatus}`,
+      details: `Pembayaran Xendit Mode Tes (${existingTx.orderId}) senilai Rp${existingTx.amount.toLocaleString('id-ID')} dikonfirmasi LUNAS via ${channel} oleh ${actor.name}. Status Custody: ${existingTx.custodyStatus}.`,
+    });
+
+    await this.persistToAppsScriptIfConfigured();
+
+    return {
+      ok: true,
+      httpStatus: 200,
+      transaction: webhookRes.transaction || existingTx,
+    };
+  }
 }
 
 export const globalFinancialLedger = new FinancialLedgerEngine();
+
+export interface SharedCloudStatePayload {
+  version: number;
+  updatedAt: string;
+  updatedBy?: string;
+  webAppUrl?: string;
+  database: Partial<SmartBuildDatabase> | null;
+}
+
+const SHARED_STATE_FILE_PATH = '/tmp/smartbuild_shared_state.json';
+
+let sharedCloudState: SharedCloudStatePayload = {
+  version: 1,
+  updatedAt: new Date().toISOString(),
+  updatedBy: 'System',
+  webAppUrl: (process.env.APPS_SCRIPT_URL || process.env.VITE_APPS_SCRIPT_URL || '').trim(),
+  database: null,
+};
+
+function mergeArrayRecordsById<T extends { id?: string }>(existing: T[] = [], incoming: T[] = []): T[] {
+  if (!Array.isArray(existing) || existing.length === 0) {
+    return Array.isArray(incoming) ? [...incoming] : [];
+  }
+  if (!Array.isArray(incoming) || incoming.length === 0) {
+    return [...existing];
+  }
+  const map = new Map<string, T>();
+  for (const item of existing) {
+    if (item && typeof item === 'object' && item.id) {
+      map.set(String(item.id), item);
+    }
+  }
+  for (const item of incoming) {
+    if (item && typeof item === 'object' && item.id) {
+      const prev = map.get(String(item.id));
+      map.set(String(item.id), prev ? { ...prev, ...item } : item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function mergeServerDatabases(
+  currentDb: Partial<SmartBuildDatabase> | null,
+  incomingDb: Partial<SmartBuildDatabase> | null,
+  preferIncomingListReplacement = false
+): Partial<SmartBuildDatabase> | null {
+  if (!incomingDb || typeof incomingDb !== 'object') return currentDb;
+  if (!currentDb || typeof currentDb !== 'object') return { ...incomingDb };
+
+  const tableKeys: Array<keyof SmartBuildDatabase> = [
+    'users',
+    'organizations',
+    'projects',
+    'project_members',
+    'contracts',
+    'contract_parties',
+    'contract_milestones',
+    'progress_reports',
+    'progress_attachments',
+    'verifications',
+    'bim_models',
+    'payment_schedules',
+    'payments',
+    'transactions',
+    'smart_contracts',
+    'notifications',
+    'activity_logs',
+  ];
+
+  const merged: Record<string, unknown> = { ...currentDb, ...incomingDb };
+  for (const key of tableKeys) {
+    const currArr = Array.isArray(currentDb[key]) ? (currentDb[key] as Array<{ id?: string }>) : [];
+    const incArr = Array.isArray(incomingDb[key]) ? (incomingDb[key] as Array<{ id?: string }>) : [];
+    if (key === 'activity_logs' || key === 'notifications' || key === 'transactions' || key === 'payments') {
+      merged[key] = mergeArrayRecordsById(currArr, incArr);
+    } else if (preferIncomingListReplacement && incArr.length > 0) {
+      merged[key] = mergeArrayRecordsById(currArr, incArr);
+    } else {
+      merged[key] = mergeArrayRecordsById(currArr, incArr);
+    }
+  }
+  return merged as Partial<SmartBuildDatabase>;
+}
+
+export function persistSharedCloudStateToDisk(): void {
+  try {
+    const payload = {
+      sharedCloudState,
+      ledger: globalFinancialLedger.getLedgerState(),
+    };
+    fs.writeFileSync(SHARED_STATE_FILE_PATH, JSON.stringify(payload), 'utf8');
+  } catch {
+    // Ignore disk write issues in read-only serverless containers
+  }
+}
+
+function hydrateSharedCloudStateFromDiskOnce(): void {
+  try {
+    if (!fs.existsSync(SHARED_STATE_FILE_PATH)) return;
+    const raw = fs.readFileSync(SHARED_STATE_FILE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      sharedCloudState?: SharedCloudStatePayload;
+      ledger?: Partial<ServerFinancialLedgerState>;
+    };
+    if (parsed?.sharedCloudState) {
+      sharedCloudState = {
+        ...sharedCloudState,
+        ...parsed.sharedCloudState,
+      };
+      if (sharedCloudState.webAppUrl) {
+        globalFinancialLedger.setRuntimeAppsScriptUrl(sharedCloudState.webAppUrl);
+      }
+    }
+    if (parsed?.ledger) {
+      globalFinancialLedger.applyLedgerSnapshot(parsed.ledger);
+    }
+  } catch {
+    // Ignore corrupt or missing file
+  }
+}
+
+hydrateSharedCloudStateFromDiskOnce();
+
+export function getSharedCloudState(): SharedCloudStatePayload & {
+  ledger: ServerFinancialLedgerState;
+} {
+  return {
+    ...sharedCloudState,
+    webAppUrl: sharedCloudState.webAppUrl || globalFinancialLedger.getActiveAppsScriptUrl(),
+    ledger: globalFinancialLedger.getLedgerState(),
+  };
+}
+
+export function updateSharedCloudState(input: {
+  database?: Partial<SmartBuildDatabase> | null;
+  webAppUrl?: string;
+  updatedBy?: string;
+}): SharedCloudStatePayload & {
+  ledger: ServerFinancialLedgerState;
+} {
+  let changed = false;
+  if (typeof input.webAppUrl === 'string') {
+    const cleanUrl = input.webAppUrl.trim();
+    if (cleanUrl && cleanUrl.startsWith('https://script.google.com/macros/s/')) {
+      if (sharedCloudState.webAppUrl !== cleanUrl) {
+        sharedCloudState.webAppUrl = cleanUrl;
+        changed = true;
+      }
+      globalFinancialLedger.setRuntimeAppsScriptUrl(cleanUrl);
+    }
+  }
+  if (input.database && typeof input.database === 'object') {
+    sharedCloudState.database = mergeServerDatabases(
+      sharedCloudState.database,
+      input.database,
+      true
+    );
+    changed = true;
+  }
+  if (changed) {
+    sharedCloudState.version += 1;
+    sharedCloudState.updatedAt = new Date().toISOString();
+    sharedCloudState.updatedBy = input.updatedBy || 'SmartBuild Client';
+    persistSharedCloudStateToDisk();
+  }
+  return getSharedCloudState();
+}

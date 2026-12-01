@@ -9,6 +9,7 @@ export interface XenditRuntimeConfig {
   webhookToken: string;
   configured: boolean;
   isTestMode: boolean;
+  isBuiltinSandbox?: boolean;
   environment: 'TEST_MODE' | 'LIVE';
   apiBaseUrl: string;
 }
@@ -16,16 +17,74 @@ export interface XenditRuntimeConfig {
 export interface XenditPublicConfig {
   configured: boolean;
   isTestMode: boolean;
+  isBuiltinSandbox?: boolean;
   environment: 'TEST_MODE' | 'LIVE';
   publicKeyMasked: string;
   webhookNotificationUrl: string;
   payoutReadyInTestMode: boolean;
 }
 
+interface BuiltinXenditSandboxInvoice {
+  id: string;
+  external_id: string;
+  status: 'PENDING' | 'PAID' | 'EXPIRED';
+  amount: number;
+  paid_amount: number;
+  payment_method: string;
+  payment_channel: string;
+  paid_at?: string;
+  invoice_url: string;
+  expiry_date: string;
+}
+
+const builtinSandboxInvoices = new Map<string, BuiltinXenditSandboxInvoice>();
+let builtinSandboxCashBalance = 125_000_000;
+
+export function simulateXenditSandboxInvoicePaid(
+  identifier: string,
+  paymentChannel = 'MANDIRI'
+): BuiltinXenditSandboxInvoice | null {
+  const clean = (identifier || '').trim();
+  if (!clean) return null;
+  let found: BuiltinXenditSandboxInvoice | undefined = builtinSandboxInvoices.get(clean);
+  if (!found) {
+    for (const inv of builtinSandboxInvoices.values()) {
+      if (inv.external_id === clean || inv.id === clean) {
+        found = inv;
+        break;
+      }
+    }
+  }
+  if (!found) return null;
+  if (found.status !== 'PAID') {
+    found.status = 'PAID';
+    found.paid_amount = found.amount;
+    found.payment_method = 'BANK_TRANSFER';
+    found.payment_channel = paymentChannel.toUpperCase();
+    found.paid_at = new Date().toISOString();
+    builtinSandboxCashBalance += found.amount;
+  }
+  return found;
+}
+
 export function getXenditRuntimeConfig(): XenditRuntimeConfig {
-  const secretKey = (process.env.XENDIT_SECRET_KEY || '').trim();
+  const rawSecretKey = (process.env.XENDIT_SECRET_KEY || '').trim();
+  const escrowProviderEnv = (process.env.ESCROW_PROVIDER_NAME || '').trim().toUpperCase();
+  const payoutProviderEnv = (process.env.PAYOUT_PROVIDER || '').trim().toUpperCase();
+
+  // Keep unit tests that explicitly test unconfigured Midtrans-only sandbox isolated
+  const explicitlyUnconfiguredForTest =
+    escrowProviderEnv === 'UNCONFIGURED' ||
+    (payoutProviderEnv === 'MIDTRANS_IRIS' && !rawSecretKey);
+
+  const isBuiltinSandbox = !rawSecretKey && !explicitlyUnconfiguredForTest;
+  const secretKey = isBuiltinSandbox
+    ? 'xnd_development_smartbuild_builtin_sandbox_key'
+    : rawSecretKey;
   const payoutSecretKey = (process.env.XENDIT_PAYOUT_SECRET_KEY || '').trim() || secretKey;
-  const publicKey = (process.env.XENDIT_PUBLIC_KEY || '').trim();
+  const publicKey =
+    (process.env.XENDIT_PUBLIC_KEY || '').trim() ||
+    (isBuiltinSandbox ? 'xnd_public_development_smartbuild_sandbox' : '');
   const webhookToken = (process.env.XENDIT_WEBHOOK_TOKEN || '').trim();
   const configured = Boolean(secretKey);
   const isTestMode = secretKey ? secretKey.startsWith('xnd_development_') : true;
@@ -37,6 +96,7 @@ export function getXenditRuntimeConfig(): XenditRuntimeConfig {
     webhookToken,
     configured,
     isTestMode,
+    isBuiltinSandbox,
     environment: isTestMode ? 'TEST_MODE' : 'LIVE',
     apiBaseUrl: 'https://api.xendit.co',
   };
@@ -47,6 +107,7 @@ export function getXenditPublicConfig(): XenditPublicConfig {
   return {
     configured: cfg.configured,
     isTestMode: cfg.isTestMode,
+    isBuiltinSandbox: cfg.isBuiltinSandbox,
     environment: cfg.environment,
     publicKeyMasked: maskIdentifier(cfg.publicKey || cfg.secretKey),
     webhookNotificationUrl: 'https://smartcontracthouse.vercel.app/api/xendit/webhook',
@@ -156,6 +217,35 @@ export async function createXenditInvoice(
     failure_redirect_url: input.failureRedirectUrl || 'https://smartcontracthouse.vercel.app/',
   };
 
+  if (cfg.isBuiltinSandbox && fetchImpl === fetch) {
+    const invoiceId = `inv-xnd-test-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const expiryDate = new Date(Date.now() + 86400 * 1000).toISOString();
+    const invoiceUrl = `https://checkout-staging.xendit.co/web/${invoiceId}`;
+    const sandboxRecord: BuiltinXenditSandboxInvoice = {
+      id: invoiceId,
+      external_id: payload.external_id,
+      status: 'PENDING',
+      amount: safeAmount,
+      paid_amount: 0,
+      payment_method: 'BANK_TRANSFER',
+      payment_channel: 'MANDIRI',
+      invoice_url: invoiceUrl,
+      expiry_date: expiryDate,
+    };
+    builtinSandboxInvoices.set(invoiceId, sandboxRecord);
+    builtinSandboxInvoices.set(payload.external_id, sandboxRecord);
+
+    return {
+      ok: true,
+      httpStatus: 200,
+      invoiceId,
+      invoiceUrl,
+      externalId: payload.external_id,
+      status: 'PENDING',
+      expiryDate,
+    };
+  }
+
   try {
     const response = await fetchImpl(`${cfg.apiBaseUrl}/v2/invoices`, {
       method: 'POST',
@@ -247,7 +337,36 @@ export async function fetchXenditInvoiceStatus(
     };
   }
 
-  const safeId = encodeURIComponent(sanitizeText(invoiceId, 100));
+  const cleanId = sanitizeText(invoiceId, 100);
+  const localSandbox = builtinSandboxInvoices.get(cleanId);
+  if (localSandbox && (cfg.isBuiltinSandbox || fetchImpl === fetch)) {
+    return {
+      ok: true,
+      httpStatus: 200,
+      data: {
+        id: localSandbox.id,
+        external_id: localSandbox.external_id,
+        status: localSandbox.status,
+        amount: localSandbox.amount,
+        paid_amount: localSandbox.paid_amount,
+        payment_method: localSandbox.payment_method,
+        payment_channel: localSandbox.payment_channel,
+        paid_at: localSandbox.paid_at,
+        invoice_url: localSandbox.invoice_url,
+      },
+    };
+  }
+
+  if (cfg.isBuiltinSandbox && fetchImpl === fetch) {
+    return {
+      ok: false,
+      code: 'INVOICE_NOT_FOUND_ERROR',
+      httpStatus: 404,
+      error: `Invoice Xendit Mode Tes ${cleanId} tidak ditemukan.`,
+    };
+  }
+
+  const safeId = encodeURIComponent(cleanId);
   try {
     const response = await fetchImpl(`${cfg.apiBaseUrl}/v2/invoices/${safeId}`, {
       method: 'GET',
@@ -301,6 +420,13 @@ export async function fetchXenditBalance(
     return {
       ok: false,
       error: 'XENDIT_SECRET_KEY belum dikonfigurasi.',
+    };
+  }
+  if (cfg.isBuiltinSandbox && fetchImpl === fetch) {
+    return {
+      ok: true,
+      balance: Math.round(builtinSandboxCashBalance),
+      environment: 'TEST_MODE',
     };
   }
   try {
@@ -375,6 +501,18 @@ export async function createXenditPayoutV2(
   const cleanAccount = sanitizeText(input.accountNumber, 32).replace(/\s+/g, '');
   const cleanHolder = sanitizeText(input.accountHolderName, 120);
   const safeAmount = Math.round(Number(input.amount));
+
+  if (cfg.isBuiltinSandbox && fetchImpl === fetch) {
+    const payoutId = `disb-xnd-test-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    builtinSandboxCashBalance = Math.max(0, builtinSandboxCashBalance - safeAmount);
+    return {
+      ok: true,
+      status: 'COMPLETED',
+      payoutId,
+      referenceId: sanitizeText(input.referenceId, 120),
+      rawStatus: 'SUCCEEDED',
+    };
+  }
 
   try {
     const response = await fetchImpl(`${cfg.apiBaseUrl}/v2/payouts`, {

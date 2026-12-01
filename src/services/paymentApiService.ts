@@ -434,6 +434,49 @@ export async function checkXenditOrderStatusApi(
   }
 }
 
+export async function simulateXenditPaymentApi(
+  user: User,
+  payload: {
+    orderId: string;
+    paymentChannel?: string;
+  }
+): Promise<{
+  ok: boolean;
+  code?: string;
+  error?: string;
+  transaction?: PaymentTransactionRecord;
+}> {
+  const token = await ensurePaymentSession(user);
+  try {
+    const res = await fetch('/api/xendit/simulate-payment', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      transaction?: PaymentTransactionRecord;
+    };
+    return {
+      ok: Boolean(res.ok && json.ok),
+      code: json.code,
+      error: json.error,
+      transaction: json.transaction,
+    };
+  } catch {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Gagal menghubungi endpoint /api/xendit/simulate-payment.',
+    };
+  }
+}
+
 export async function fetchXenditBalanceApi(user: User): Promise<{
   ok: boolean;
   balance: number;

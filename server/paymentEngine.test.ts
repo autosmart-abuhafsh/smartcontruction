@@ -26,9 +26,11 @@ import {
   handleEscrowReleaseRequest,
   handleEscrowPayout,
   handleCreateXenditInvoice,
+  handleSimulateXenditPayment,
   handleXenditWebhook,
   handleXenditStatus,
   handleXenditBalance,
+  handleSyncCloudState,
 } from './apiHandlers';
 import {
   getXenditRuntimeConfig,
@@ -1258,3 +1260,86 @@ test('13. Express HTTP routes /api/xendit/* work end-to-end and never leak XENDI
     }
   });
 });
+
+test('14. Built-in Xendit Mode Tes works out-of-the-box without external secret key and /api/sync/state merges cross-device data + audit logs', async () => {
+  await withEnv(
+    {
+      MIDTRANS_SERVER_KEY: '',
+      MIDTRANS_CLIENT_KEY: '',
+      XENDIT_SECRET_KEY: '',
+      XENDIT_PUBLIC_KEY: '',
+      XENDIT_WEBHOOK_TOKEN: '',
+      ESCROW_PROVIDER_NAME: '',
+      ESCROW_PROVIDER_ENABLED: '',
+      PAYOUT_PROVIDER: '',
+      PAYOUT_PROVIDER_ENABLED: '',
+    },
+    async () => {
+      const cfg = getXenditRuntimeConfig();
+      assert.equal(cfg.configured, true);
+      assert.equal(cfg.isTestMode, true);
+      assert.equal(cfg.isBuiltinSandbox, true);
+
+      const engine = new FinancialLedgerEngine();
+      const created = await engine.createXenditInvoiceOrder(CLIENT_ACTOR, {
+        projectId: 'prj-kalimantan-1',
+        projectName: 'Pembangunan Rumah Kalimantan Timur',
+        contractId: 'ctr-kalimantan-1',
+        contractTotalValue: 80000000,
+      });
+      assert.equal(created.ok, true);
+      assert.equal(created.transaction?.paymentStatus, 'PENDING');
+      assert.ok(created.transaction?.orderId);
+
+      // Simulate payment in Test Mode
+      const simRes = await engine.simulateXenditPayment(CLIENT_ACTOR, {
+        orderId: created.transaction!.orderId,
+        paymentChannel: 'MANDIRI_VA',
+      });
+      assert.equal(simRes.ok, true);
+      assert.equal(simRes.transaction?.paymentStatus, 'PAID');
+      assert.equal(simRes.transaction?.custodyStatus, 'HELD_CONFIRMED');
+
+      // Audit log recorded in payment_audit_logs
+      const ledger = engine.getLedgerState();
+      assert.ok(ledger.payment_audit_logs.length >= 2);
+
+      // Cross-device state sync merges projects and activity_logs from remote devices
+      const post1 = await handleSyncCloudState({
+        method: 'POST',
+        headers: {},
+        body: {
+          database: {
+            projects: [{ id: 'prj-remote-1', name: 'Proyek Klien Kalimantan' }],
+            activity_logs: [{ id: 'log-remote-1', action: 'CREATE_PROJECT', details: 'Dari Kalimantan' }],
+          },
+        },
+      });
+      assert.equal(post1.status, 200);
+
+      const post2 = await handleSyncCloudState({
+        method: 'POST',
+        headers: {},
+        body: {
+          database: {
+            projects: [{ id: 'prj-remote-2', name: 'Proyek Owner Pusat' }],
+            activity_logs: [{ id: 'log-remote-2', action: 'BACKEND_PAYMENT_CONFIRMED', details: 'Lunas Xendit' }],
+          },
+        },
+      });
+      assert.equal(post2.status, 200);
+
+      const getRes = await handleSyncCloudState({ method: 'GET', headers: {} });
+      const getBody = getRes.body as {
+        ok: boolean;
+        database: { projects: Array<{ id: string }>; activity_logs: Array<{ id: string }> };
+      };
+      assert.equal(getBody.ok, true);
+      assert.ok(getBody.database.projects.some((p) => p.id === 'prj-remote-1'));
+      assert.ok(getBody.database.projects.some((p) => p.id === 'prj-remote-2'));
+      assert.ok(getBody.database.activity_logs.some((l) => l.id === 'log-remote-1'));
+      assert.ok(getBody.database.activity_logs.some((l) => l.id === 'log-remote-2'));
+    }
+  );
+});
+

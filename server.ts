@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  handleAppsScriptProxy,
   handleCreateMidtransTransaction,
   handleCreateSession,
   handleCreateXenditInvoice,
@@ -13,6 +14,8 @@ import {
   handleGetPaymentConfig,
   handleMidtransNotification,
   handleMidtransStatus,
+  handleSimulateXenditPayment,
+  handleSyncCloudState,
   handleXenditBalance,
   handleXenditStatus,
   handleXenditWebhook,
@@ -42,7 +45,7 @@ function sendGenericRes(res: express.Response, result: GenericHttpResponse) {
 export function createApiApp() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   app.post('/api/auth/session', async (req, res) => {
     sendGenericRes(res, await handleCreateSession(toGenericReq(req)));
@@ -72,6 +75,10 @@ export function createApiApp() {
     sendGenericRes(res, await handleCreateXenditInvoice(toGenericReq(req)));
   });
 
+  app.post('/api/xendit/simulate-payment', async (req, res) => {
+    sendGenericRes(res, await handleSimulateXenditPayment(toGenericReq(req)));
+  });
+
   app.post('/api/xendit/webhook', async (req, res) => {
     sendGenericRes(res, await handleXenditWebhook(toGenericReq(req)));
   });
@@ -90,6 +97,18 @@ export function createApiApp() {
 
   app.post('/api/escrow/payout', async (req, res) => {
     sendGenericRes(res, await handleEscrowPayout(toGenericReq(req)));
+  });
+
+  app.get('/api/sync/state', async (req, res) => {
+    sendGenericRes(res, await handleSyncCloudState(toGenericReq(req)));
+  });
+
+  app.post('/api/sync/state', async (req, res) => {
+    sendGenericRes(res, await handleSyncCloudState(toGenericReq(req)));
+  });
+
+  app.post('/api/gas/proxy', async (req, res) => {
+    sendGenericRes(res, await handleAppsScriptProxy(toGenericReq(req)));
   });
 
   return app;

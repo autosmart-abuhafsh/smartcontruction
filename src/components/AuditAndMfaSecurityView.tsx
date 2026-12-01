@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   History,
   ShieldCheck,
@@ -10,14 +10,17 @@ import {
   Fingerprint,
   Eye,
   EyeOff,
+  RefreshCw,
 } from 'lucide-react';
 import {
   ActivityLog,
   AppNotification,
   SmartBuildDatabase,
+  User,
   UserRole,
 } from '../types/smartbuild';
 import { verifyOwnerSettingsPassword } from '../utils/calculations';
+import { fetchServerFinancialLedger } from '../services/paymentApiService';
 
 /* ============================================================================
  * MODUL K: AUDIT TRAIL TERPROTEKSI (IMMUTABLE ACTIVITY LOG — BAGIAN 19 PRD)
@@ -41,32 +44,18 @@ interface ProtectedAuditRow {
 
 const SEEDED_PROTECTED_AUDIT_ROWS: ProtectedAuditRow[] = [
   {
-    id: 'AUD-PRD-001',
-    timestamp: '2026-08-01 09:15 WIB',
-    actorName: 'Citra Ayu Deswina Maharani',
-    actorUserId: 'usr-client',
-    actorRoleCode: 'PROJECT_OWNER',
-    actorRole: 'client',
-    activity: 'Menyetujui Kontrak Digital KTR/SB/2026/VIII/001 & Setor Escrow H0',
-    beforeState: 'Menunggu Persetujuan',
-    afterState: 'Kontrak Aktif (Terkunci)',
-    sessionIp: '103.144.20.11',
-    verificationTag: '(MFA Verified)',
-    sha256Hash: 'SHA256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-  },
-  {
-    id: 'AUD-PRD-002',
-    timestamp: '2026-10-31 14:00 WIB',
-    actorName: 'Ir. Dian Permatasari, MT (Konsultan Pengawas)',
-    actorUserId: 'usr-verifier',
-    actorRoleCode: 'PROJECT_SUPERVISOR',
-    actorRole: 'verifikator',
-    activity: 'Menerima Bukti Teknis Tahap 2 Struktur Bangunan (LHP-SUP-2026-10-002)',
-    beforeState: 'Menunggu pemeriksaan',
-    afterState: 'Diterima (Disetujui Pengawas)',
-    sessionIp: '114.122.45.89',
-    verificationTag: '(TOTP Verified)',
-    sha256Hash: 'SHA256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+    id: 'AUD-PRD-004',
+    timestamp: '2026-11-23 11:00 WIB',
+    actorName: 'Muhajirin Kasim (Muhajirin Kasim Konstruksi)',
+    actorUserId: 'usr-contractor',
+    actorRoleCode: 'CONTRACTOR',
+    actorRole: 'contractor',
+    activity: 'Mengunggah Bukti Pekerjaan Dinding Bata & Rangka Atap Tahap 3 Rumah Gang Mahanggi',
+    beforeState: 'Menunggu bukti',
+    afterState: 'Menunggu verifikasi (H180)',
+    sessionIp: '182.253.88.19',
+    verificationTag: '(MFA & PIN Verified)',
+    sha256Hash: 'SHA256:e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683',
   },
   {
     id: 'AUD-PRD-003',
@@ -83,18 +72,32 @@ const SEEDED_PROTECTED_AUDIT_ROWS: ProtectedAuditRow[] = [
     sha256Hash: 'SHA256:ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d',
   },
   {
-    id: 'AUD-PRD-004',
-    timestamp: '2026-11-23 11:00 WIB',
-    actorName: 'Muhajirin Kasim (Muhajirin Kasim Konstruksi)',
-    actorUserId: 'usr-contractor',
-    actorRoleCode: 'CONTRACTOR',
-    actorRole: 'contractor',
-    activity: 'Mengunggah Bukti Pekerjaan Dinding Bata & Rangka Atap Tahap 3 Rumah Gang Mahanggi',
-    beforeState: 'Menunggu bukti',
-    afterState: 'Menunggu verifikasi (H180)',
-    sessionIp: '182.253.88.19',
-    verificationTag: '(MFA & PIN Verified)',
-    sha256Hash: 'SHA256:e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683',
+    id: 'AUD-PRD-002',
+    timestamp: '2026-10-31 14:00 WIB',
+    actorName: 'Ir. Dian Permatasari, MT (Konsultan Pengawas)',
+    actorUserId: 'usr-verifier',
+    actorRoleCode: 'PROJECT_SUPERVISOR',
+    actorRole: 'verifikator',
+    activity: 'Menerima Bukti Teknis Tahap 2 Struktur Bangunan (LHP-SUP-2026-10-002)',
+    beforeState: 'Menunggu pemeriksaan',
+    afterState: 'Diterima (Disetujui Pengawas)',
+    sessionIp: '114.122.45.89',
+    verificationTag: '(TOTP Verified)',
+    sha256Hash: 'SHA256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+  },
+  {
+    id: 'AUD-PRD-001',
+    timestamp: '2026-08-01 09:15 WIB',
+    actorName: 'Citra Ayu Deswina Maharani',
+    actorUserId: 'usr-client',
+    actorRoleCode: 'PROJECT_OWNER',
+    actorRole: 'client',
+    activity: 'Menyetujui Kontrak Digital KTR/SB/2026/VIII/001 & Setor Escrow H0',
+    beforeState: 'Menunggu Persetujuan',
+    afterState: 'Kontrak Aktif (Terkunci)',
+    sessionIp: '103.144.20.11',
+    verificationTag: '(MFA Verified)',
+    sha256Hash: 'SHA256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
   },
 ];
 
@@ -128,8 +131,8 @@ function inferStateTransition(log: ActivityLog): { before: string; after: string
   if (act.includes('bukti') || act.includes('progres') || act.includes('unggah')) {
     return { before: 'Menunggu bukti', after: 'Menunggu verifikasi (H180)' };
   }
-  if (act.includes('cair') || act.includes('escrow') || act.includes('pembayaran')) {
-    return { before: 'Siap Dicairkan (H187)', after: 'Dana Cair ke Penyedia Jasa (H188)' };
+  if (act.includes('cair') || act.includes('escrow') || act.includes('pembayaran') || act.includes('xendit') || act.includes('midtrans')) {
+    return { before: 'Siap Dicairkan / Menunggu Pembayaran', after: 'Terkonfirmasi Escrow / Dana Cair (H188)' };
   }
   if (act.includes('sengketa')) {
     return { before: 'Escrow Terkunci (H186)', after: 'Dalam Mediasi / Putusan Sengketa' };
@@ -160,9 +163,64 @@ function deterministicHash(seed: string): string {
 
 export const AuditTrailProtectedView: React.FC<{
   db: SmartBuildDatabase;
-}> = ({ db }) => {
+  currentUser?: User;
+  onManualSyncRefresh?: () => void;
+}> = ({ db, currentUser, onManualSyncRefresh }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | string>('ALL');
+  const [serverPaymentAuditRows, setServerPaymentAuditRows] = useState<ProtectedAuditRow[]>([]);
+  const [isRefreshingAudit, setIsRefreshingAudit] = useState(false);
+
+  const loadServerPaymentAudits = useCallback(async () => {
+    const actor = currentUser || db.users[0];
+    if (!actor) return;
+    try {
+      const res = await fetchServerFinancialLedger(actor);
+      if (res && Array.isArray(res.payment_audit_logs)) {
+        const mapped: ProtectedAuditRow[] = res.payment_audit_logs.map((pl) => {
+          const rawRole = String(pl.actorRole || 'client').toLowerCase();
+          const actorRole: UserRole =
+            rawRole === 'contractor'
+              ? 'contractor'
+              : rawRole === 'verifikator'
+                ? 'verifikator'
+                : rawRole === 'super_admin'
+                  ? 'super_admin'
+                  : 'client';
+          const prd = roleToPrdCode(actorRole);
+          const tsFormatted = pl.timestamp
+            ? pl.timestamp.replace('T', ' ').slice(0, 16) + ' WIB'
+            : '2026-11-30 12:00 WIB';
+          return {
+            id: pl.id,
+            timestamp: tsFormatted,
+            actorName: pl.actorName || 'Server Payment Engine',
+            actorUserId: pl.actorId || prd.userId,
+            actorRoleCode: prd.roleCode,
+            actorRole,
+            activity: `[LEDGER PEMBAYARAN] ${pl.action} — ${pl.details}`,
+            beforeState: pl.previousStatus || 'Status Sebelumnya',
+            afterState: pl.newStatus || 'Terkonfirmasi Server',
+            sessionIp: '103.144.20.11',
+            verificationTag: '(Server Ledger Verified)',
+            sha256Hash: deterministicHash(`${pl.id}-${pl.timestamp}-${pl.action}`),
+            isLive: true,
+          };
+        });
+        setServerPaymentAuditRows(mapped);
+      }
+    } catch {
+      // ignore offline error
+    }
+  }, [currentUser, db.users]);
+
+  useEffect(() => {
+    void loadServerPaymentAudits();
+    const timer = window.setInterval(() => {
+      void loadServerPaymentAudits();
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [loadServerPaymentAudits]);
 
   const combinedRows = useMemo<ProtectedAuditRow[]>(() => {
     const liveConverted: ProtectedAuditRow[] = db.activity_logs.map((log) => {
@@ -185,8 +243,18 @@ export const AuditTrailProtectedView: React.FC<{
       };
     });
 
-    return liveConverted;
-  }, [db.activity_logs]);
+    const seenIds = new Set<string>();
+    const merged: ProtectedAuditRow[] = [];
+
+    for (const row of [...liveConverted, ...serverPaymentAuditRows, ...SEEDED_PROTECTED_AUDIT_ROWS]) {
+      if (!seenIds.has(row.id)) {
+        seenIds.add(row.id);
+        merged.push(row);
+      }
+    }
+
+    return merged;
+  }, [db.activity_logs, serverPaymentAuditRows]);
 
   const filteredRows = useMemo(() => {
     return combinedRows.filter((row) => {
@@ -214,17 +282,35 @@ export const AuditTrailProtectedView: React.FC<{
               <History className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
-                Audit Trail Terproteksi (Immutable Activity Log — Bagian 19 PRD)
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
+                  Audit Trail Terproteksi (Immutable Activity Log — Bagian 19 PRD)
+                </h1>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-bold">
+                  {combinedRows.length} Rekaman Tercatat
+                </span>
+              </div>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                Setiap perubahan kontrak, bukti, pemeriksaan pengawas, MFA, sengketa, dan pencairan dicatat dengan rantai hash SHA-256 dan tidak dapat dihapus oleh pengguna.
+                Setiap perubahan proyek, kontrak, pembayaran Xendit/Midtrans, bukti, pemeriksaan pengawas, MFA, sengketa, dan pencairan dicatat secara otomatis dengan rantai hash SHA-256 serta disinkronkan ke Google Sheets &amp; seluruh perangkat.
               </p>
             </div>
           </div>
 
-          {/* Search & Filter */}
+          {/* Search, Filter & Refresh */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                setIsRefreshingAudit(true);
+                await loadServerPaymentAudits();
+                onManualSyncRefresh?.();
+                window.setTimeout(() => setIsRefreshingAudit(false), 450);
+              }}
+              className="px-3 py-2 text-xs font-bold rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 flex items-center justify-center gap-1.5 hover:bg-emerald-100 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingAudit ? 'animate-spin' : ''}`} />
+              <span>Segarkan Audit Log</span>
+            </button>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
               <input

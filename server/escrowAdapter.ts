@@ -2,6 +2,7 @@ import type {
   EscrowCustodyStatus,
   EscrowProviderIntegrationStatus,
 } from '../src/types/smartbuild';
+import { getXenditRuntimeConfig } from './xenditClient';
 
 export interface EscrowCustodyRuntimeInfo {
   providerName: string;
@@ -271,8 +272,8 @@ export function getEscrowCustodyAdapter(): EscrowCustodyProviderAdapter {
     return new ExternalHttpEscrowAdapter(providerName, apiUrl, apiKey, isProduction);
   }
 
-  const xenditSecret = (process.env.XENDIT_SECRET_KEY || '').trim();
-  if (xenditSecret.startsWith('xnd_development_')) {
+  const xenditCfg = getXenditRuntimeConfig();
+  if (xenditCfg.configured && xenditCfg.isTestMode) {
     return new XenditTestModeEscrowAdapter();
   }
 

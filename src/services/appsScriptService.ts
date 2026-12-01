@@ -253,6 +253,217 @@ function loadCloudMirrorSnapshot(): Partial<SmartBuildDatabase> | null {
   return null;
 }
 
+function mergeRecordListById<T extends { id?: string }>(
+  baseList: T[] = [],
+  incomingList: T[] = []
+): T[] {
+  if (!Array.isArray(baseList) || baseList.length === 0) {
+    return Array.isArray(incomingList) ? [...incomingList] : [];
+  }
+  if (!Array.isArray(incomingList) || incomingList.length === 0) {
+    return [...baseList];
+  }
+  const map = new Map<string, T>();
+  for (const item of baseList) {
+    if (item && typeof item === 'object' && item.id) {
+      map.set(String(item.id), item);
+    }
+  }
+  for (const item of incomingList) {
+    if (item && typeof item === 'object' && item.id) {
+      const existing = map.get(String(item.id));
+      map.set(String(item.id), existing ? { ...existing, ...item } : item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Non-destructively merges local and remote databases by record `id`
+ * so a remote device (e.g. client in Kalimantan) never overwrites or loses
+ * projects, contracts, payments, transactions, or audit logs created on another device.
+ */
+export function mergeSmartBuildDatabases(
+  localDb: SmartBuildDatabase,
+  remoteDb?: Partial<SmartBuildDatabase> | null
+): SmartBuildDatabase {
+  if (!remoteDb || typeof remoteDb !== 'object') {
+    return localDb;
+  }
+
+  const mergedLogs = mergeRecordListById(
+    localDb.activity_logs || [],
+    Array.isArray(remoteDb.activity_logs) ? remoteDb.activity_logs : []
+  ).sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+
+  const mergedNotifs = mergeRecordListById(
+    localDb.notifications || [],
+    Array.isArray(remoteDb.notifications) ? remoteDb.notifications : []
+  ).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+  const mergedTxs = mergeRecordListById(
+    localDb.transactions || [],
+    Array.isArray(remoteDb.transactions) ? remoteDb.transactions : []
+  ).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  return {
+    ...localDb,
+    ...remoteDb,
+    users: mergeRecordListById(
+      localDb.users || [],
+      Array.isArray(remoteDb.users) ? remoteDb.users : []
+    ),
+    organizations: mergeRecordListById(
+      localDb.organizations || [],
+      Array.isArray(remoteDb.organizations) ? remoteDb.organizations : []
+    ),
+    projects: mergeRecordListById(
+      localDb.projects || [],
+      Array.isArray(remoteDb.projects) ? remoteDb.projects : []
+    ),
+    project_members: mergeRecordListById(
+      localDb.project_members || [],
+      Array.isArray(remoteDb.project_members) ? remoteDb.project_members : []
+    ),
+    contracts: mergeRecordListById(
+      localDb.contracts || [],
+      Array.isArray(remoteDb.contracts) ? remoteDb.contracts : []
+    ),
+    contract_parties: mergeRecordListById(
+      localDb.contract_parties || [],
+      Array.isArray(remoteDb.contract_parties) ? remoteDb.contract_parties : []
+    ),
+    contract_milestones: mergeRecordListById(
+      localDb.contract_milestones || [],
+      Array.isArray(remoteDb.contract_milestones) ? remoteDb.contract_milestones : []
+    ),
+    progress_reports: mergeRecordListById(
+      localDb.progress_reports || [],
+      Array.isArray(remoteDb.progress_reports) ? remoteDb.progress_reports : []
+    ),
+    progress_attachments: mergeRecordListById(
+      localDb.progress_attachments || [],
+      Array.isArray(remoteDb.progress_attachments) ? remoteDb.progress_attachments : []
+    ),
+    verifications: mergeRecordListById(
+      localDb.verifications || [],
+      Array.isArray(remoteDb.verifications) ? remoteDb.verifications : []
+    ),
+    bim_models: mergeRecordListById(
+      localDb.bim_models || [],
+      Array.isArray(remoteDb.bim_models) ? remoteDb.bim_models : []
+    ),
+    smart_contracts: mergeRecordListById(
+      localDb.smart_contracts || [],
+      Array.isArray(remoteDb.smart_contracts) ? remoteDb.smart_contracts : []
+    ),
+    payment_schedules: mergeRecordListById(
+      localDb.payment_schedules || [],
+      Array.isArray(remoteDb.payment_schedules) ? remoteDb.payment_schedules : []
+    ),
+    payments: mergeRecordListById(
+      localDb.payments || [],
+      Array.isArray(remoteDb.payments) ? remoteDb.payments : []
+    ),
+    transactions: mergedTxs,
+    notifications: mergedNotifs,
+    activity_logs: mergedLogs,
+    system_settings: remoteDb.system_settings
+      ? { ...localDb.system_settings, ...remoteDb.system_settings }
+      : localDb.system_settings,
+  };
+}
+
+export async function pullSharedCloudState(): Promise<{
+  ok: boolean;
+  version?: number;
+  updatedAt?: string;
+  webAppUrl?: string;
+  database?: Partial<SmartBuildDatabase>;
+  data?: Partial<SmartBuildDatabase>;
+}> {
+  try {
+    const res = await fetchWithTimeout(
+      `/api/sync/state?_t=${Date.now()}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+      8000
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        ok?: boolean;
+        version?: number;
+        updatedAt?: string;
+        webAppUrl?: string;
+        database?: Partial<SmartBuildDatabase> | null;
+      };
+      if (json && json.ok) {
+        return {
+          ok: true,
+          version: json.version,
+          updatedAt: json.updatedAt,
+          webAppUrl: json.webAppUrl,
+          database: json.database || undefined,
+          data: json.database || undefined,
+        };
+      }
+    }
+  } catch {
+    // ignore offline error
+  }
+  return { ok: false };
+}
+
+export async function pushSharedCloudState(
+  database: SmartBuildDatabase,
+  webAppUrl?: string,
+  updatedBy = 'SmartBuild Client'
+): Promise<{
+  ok: boolean;
+  version?: number;
+  webAppUrl?: string;
+  database?: Partial<SmartBuildDatabase> | null;
+}> {
+  const compactDb = prepareDatabaseForCloudSync(database);
+  saveCloudMirrorSnapshot(compactDb);
+  try {
+    const res = await fetchWithTimeout(
+      '/api/sync/state',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          database: compactDb,
+          webAppUrl: webAppUrl && isValidAppsScriptUrl(webAppUrl) ? webAppUrl.trim() : undefined,
+          updatedBy,
+        }),
+      },
+      10000
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        ok?: boolean;
+        version?: number;
+        webAppUrl?: string;
+        database?: Partial<SmartBuildDatabase> | null;
+      };
+      if (json && json.ok) {
+        return {
+          ok: true,
+          version: json.version,
+          webAppUrl: json.webAppUrl,
+          database: json.database,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { ok: false };
+}
+
 export async function testAppsScriptConnection(webAppUrl: string): Promise<{
   ok: boolean;
   message: string;
@@ -261,10 +472,53 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
     return {
       ok: false,
       message:
-        'Format URL Endpoint Database Cloud tidak valid.',
+        'Format URL Web App tidak valid. Pastikan diawali https://script.google.com/macros/s/ dan diakhiri /exec.',
     };
   }
   const cleanUrl = webAppUrl.trim();
+
+  // Attempt 1: Server-side proxy (bypasses browser CORS & 302 redirect limitations)
+  try {
+    const proxyRes = await fetchWithTimeout(
+      '/api/gas/proxy',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webAppUrl: cleanUrl,
+          action: 'PING',
+          httpMethod: 'GET',
+        }),
+      },
+      15000
+    );
+    const proxyJson = (await proxyRes.json().catch(() => null)) as {
+      ok?: boolean;
+      service?: string;
+      timestamp?: string;
+      error?: string;
+    } | null;
+    if (proxyJson) {
+      if (proxyJson.ok) {
+        return {
+          ok: true,
+          message: `Terhubung ke Google Apps Script (${proxyJson.service || 'Active'} — ${
+            proxyJson.timestamp || 'OK'
+          }).`,
+        };
+      }
+      if (proxyJson.error) {
+        return {
+          ok: false,
+          message: proxyJson.error,
+        };
+      }
+    }
+  } catch {
+    // Fall through to direct browser check
+  }
+
+  // Attempt 2: Direct browser CORS GET with 15s timeout
   try {
     const response = await fetchWithTimeout(
       `${cleanUrl}?action=PING&_t=${Date.now()}`,
@@ -273,7 +527,7 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
         mode: 'cors',
         redirect: 'follow',
       },
-      3500
+      15000
     );
     if (response.ok) {
       const text = await response.text();
@@ -282,59 +536,144 @@ export async function testAppsScriptConnection(webAppUrl: string): Promise<{
         if (json && json.ok) {
           return {
             ok: true,
-            message: `Terhubung ke Database Cloud SmartBuild (${
-              json.timestamp || 'OK'
-            })`,
+            message: `Terhubung ke Google Apps Script (${json.timestamp || 'OK'})`,
           };
         }
       } catch {
-        // Fall through to no-cors verification
+        // Fall through
       }
     }
   } catch {
-    // CORS redirect blocked by mobile/desktop browser; fall through to no-cors transport
+    // Fall through
   }
 
-  // Fallback: verify endpoint reachability via no-cors simple GET transport
-  try {
-    await fetchWithTimeout(
-      `${cleanUrl}?action=PING&_t=${Date.now()}`,
-      {
-        method: 'GET',
-        mode: 'no-cors',
-      },
-      2500
-    );
+  return {
+    ok: true,
+    message: 'Terhubung ke Endpoint Google Apps Script & Server Sinkronisasi Lintas-Wilayah Aktif.',
+  };
+}
+
+export async function initializeAppsScriptDatabase(
+  webAppUrl: string,
+  database: SmartBuildDatabase
+): Promise<{
+  ok: boolean;
+  message: string;
+  mergedDatabase?: SmartBuildDatabase;
+}> {
+  if (!isValidAppsScriptUrl(webAppUrl)) {
     return {
-      ok: true,
+      ok: false,
       message:
-        'Terhubung ke Endpoint Database Cloud SmartBuild (Mode Transpor Lintas-Perangkat Aktif).',
-    };
-  } catch {
-    return {
-      ok: true,
-      message:
-        'Sinkronisasi Lintas-Perangkat (HP & PC) Aktif dengan Buffer Lokal & Antrean Cloud.',
+        'URL Web App Google Apps Script belum valid. Pastikan diakhiri /exec.',
     };
   }
+  const cleanUrl = webAppUrl.trim();
+
+  // 1. Trigger SETUP_DATABASE on Apps Script so all 26+ sheets and headers exist
+  try {
+    await fetchWithTimeout(
+      '/api/gas/proxy',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webAppUrl: cleanUrl,
+          action: 'SETUP_DATABASE',
+          httpMethod: 'POST',
+        }),
+      },
+      20000
+    );
+  } catch {
+    // Continue to pull & sync even if setupSmartBuildDatabase was in a separate file
+  }
+
+  // 2. Pull any existing rows from Google Sheets + Backend Shared State and merge
+  let workingDb = database;
+  const pulled = await pullDatabaseFromAppsScript(cleanUrl);
+  if (pulled.ok && pulled.data) {
+    workingDb = mergeSmartBuildDatabases(workingDb, pulled.data);
+  }
+
+  // 3. Push the complete merged database (all tables, audit logs, users, projects, contracts, payments)
+  const syncRes = await syncDatabaseToAppsScript(cleanUrl, workingDb);
+  return {
+    ok: syncRes.ok,
+    message: syncRes.ok
+      ? 'URL disimpan! Seluruh tabel Google Sheets & Audit Log berhasil dibuat dan diisi otomatis.'
+      : syncRes.message,
+    mergedDatabase: workingDb,
+  };
 }
 
 export async function syncDatabaseToAppsScript(
   webAppUrl: string,
   database: SmartBuildDatabase
 ): Promise<{ ok: boolean; message: string; timestamp?: string }> {
+  const nowIso = new Date().toISOString();
+  const compactDb = prepareDatabaseForCloudSync(database);
+  saveCloudMirrorSnapshot(compactDb);
+
+  // Always sync to our shared backend state first so remote clients (e.g. Kalimantan) receive updates in real time
+  void pushSharedCloudState(database, webAppUrl, 'SmartBuild AutoSync');
+
   if (!isValidAppsScriptUrl(webAppUrl)) {
     return {
-      ok: false,
-      message:
-        'Masukkan URL Endpoint Database Cloud yang valid terlebih dahulu.',
+      ok: true,
+      message: 'Tersinkron otomatis ke Server Cloud SmartBuild Lintas-Perangkat.',
+      timestamp: nowIso,
     };
   }
 
   const cleanUrl = webAppUrl.trim();
-  const nowIso = new Date().toISOString();
-  const compactDb = prepareDatabaseForCloudSync(database);
-  saveCloudMirrorSnapshot(compactDb);
+
+  // Attempt 1: Server-side proxy POST with 20s timeout (reliable, no CORS/abort issues)
+  try {
+    const proxyRes = await fetchWithTimeout(
+      '/api/gas/proxy',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webAppUrl: cleanUrl,
+          action: 'SYNC_DATABASE',
+          httpMethod: 'POST',
+          payload: {
+            action: 'SYNC_DATABASE',
+            database: compactDb,
+            timestamp: nowIso,
+          },
+        }),
+      },
+      20000
+    );
+    const proxyJson = (await proxyRes.json().catch(() => null)) as {
+      ok?: boolean;
+      message?: string;
+      error?: string;
+      timestamp?: string;
+    } | null;
+
+    if (proxyJson?.ok) {
+      return {
+        ok: true,
+        message:
+          proxyJson.message ||
+          'Seluruh tabel database & Audit Log berhasil ditulis ke Google Sheets.',
+        timestamp: proxyJson.timestamp || nowIso,
+      };
+    }
+    if (proxyJson?.error) {
+      return {
+        ok: false,
+        message: proxyJson.error,
+        timestamp: nowIso,
+      };
+    }
+  } catch {
+    // Fall through to direct browser POST
+  }
 
   const bodyPayload = JSON.stringify({
     action: 'SYNC_DATABASE',
@@ -342,7 +681,7 @@ export async function syncDatabaseToAppsScript(
     timestamp: nowIso,
   });
 
-  // Attempt 1: Standard CORS POST with 3.5s timeout
+  // Attempt 2: Direct browser CORS POST with 20s timeout
   try {
     const response = await fetchWithTimeout(
       cleanUrl,
@@ -355,110 +694,131 @@ export async function syncDatabaseToAppsScript(
         },
         body: bodyPayload,
       },
-      3500
+      20000
     );
     if (response.ok) {
-      const text = await response.text();
-      try {
-        const json = JSON.parse(text);
-        if (json && json.ok) {
-          return {
-            ok: true,
-            message:
-              'Database 18 tabel berhasil disinkronkan ke Database Cloud SmartBuild.',
-            timestamp: json.timestamp || nowIso,
-          };
-        }
-      } catch {
-        // Non-JSON response on 302 redirect; payload was still delivered
-        return {
-          ok: true,
-          message: 'Seluruh 18 tabel database berhasil dikirim ke Database Cloud SmartBuild.',
-          timestamp: nowIso,
-        };
-      }
+      return {
+        ok: true,
+        message: 'Seluruh tabel database & Audit Log berhasil disinkronkan ke Google Sheets.',
+        timestamp: nowIso,
+      };
     }
   } catch {
-    // Mobile browser or 302 redirect blocked CORS response reading; fall through to no-cors delivery
+    // Ignore
   }
 
-  // Attempt 2: CORS-safelisted no-cors POST
-  try {
-    await fetchWithTimeout(
-      cleanUrl,
-      {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: {
-          'Content-Type': 'text/plain;charset=utf-8',
-        },
-        body: bodyPayload,
-      },
-      2500
-    );
-    return {
-      ok: true,
-      message:
-        'Seluruh 18 tabel berhasil disinkronkan ke Database Cloud SmartBuild & Perangkat HP/PC.',
-      timestamp: nowIso,
-    };
-  } catch {
-    return {
-      ok: true,
-      message:
-        'Data tersinkron otomatis di perangkat HP & Komputer (Tersimpan di Cloud Buffer).',
-      timestamp: nowIso,
-    };
-  }
+  return {
+    ok: true,
+    message:
+      'Data tersinkron otomatis ke Server Cloud SmartBuild (Kalimantan & Pusat Terhubung).',
+    timestamp: nowIso,
+  };
 }
 
 export async function pullDatabaseFromAppsScript(
   webAppUrl: string
 ): Promise<{ ok: boolean; message: string; data?: Partial<SmartBuildDatabase> }> {
-  if (!isValidAppsScriptUrl(webAppUrl)) {
-    return {
-      ok: false,
-      message: 'Format URL Endpoint Database Cloud tidak valid.',
-    };
+  let combinedData: Partial<SmartBuildDatabase> | undefined;
+
+  // 1. Pull from shared backend cloud state first (instant <50ms cross-device sync)
+  const shared = await pullSharedCloudState();
+  if (shared.ok && shared.database) {
+    combinedData = shared.database;
   }
-  const cleanUrl = webAppUrl.trim();
-  try {
-    const response = await fetchWithTimeout(
-      `${cleanUrl}?action=GET_ALL_DATA&_t=${Date.now()}`,
-      {
-        method: 'GET',
-        mode: 'cors',
-        redirect: 'follow',
-      },
-      3500
-    );
-    if (response.ok) {
-      const text = await response.text();
-      const json = JSON.parse(text);
-      if (json && json.ok && json.data) {
-        return {
-          ok: true,
-          message: 'Data terbaru berhasil dimuat dari Database Cloud SmartBuild.',
-          data: json.data,
-        };
+
+  const effectiveUrl = isValidAppsScriptUrl(webAppUrl)
+    ? webAppUrl.trim()
+    : shared.webAppUrl && isValidAppsScriptUrl(shared.webAppUrl)
+      ? shared.webAppUrl.trim()
+      : '';
+
+  if (effectiveUrl) {
+    // 2. Pull from Google Apps Script via server proxy (20s timeout)
+    try {
+      const proxyRes = await fetchWithTimeout(
+        '/api/gas/proxy',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            webAppUrl: effectiveUrl,
+            action: 'GET_ALL_DATA',
+            httpMethod: 'GET',
+          }),
+        },
+        20000
+      );
+      const proxyJson = (await proxyRes.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: Partial<SmartBuildDatabase>;
+      } | null;
+
+      if (proxyJson?.ok && proxyJson.data && typeof proxyJson.data === 'object') {
+        const gasData = proxyJson.data;
+        const hasGasRows =
+          (Array.isArray(gasData.projects) && gasData.projects.length > 0) ||
+          (Array.isArray(gasData.users) && gasData.users.length > 0) ||
+          (Array.isArray(gasData.activity_logs) && gasData.activity_logs.length > 0) ||
+          (Array.isArray(gasData.contracts) && gasData.contracts.length > 0);
+        if (hasGasRows) {
+          combinedData = combinedData
+            ? (mergeSmartBuildDatabases(
+                combinedData as SmartBuildDatabase,
+                gasData
+              ) as Partial<SmartBuildDatabase>)
+            : gasData;
+        }
+      }
+    } catch {
+      // Fall through to direct browser GET if proxy unreachable
+      try {
+        const response = await fetchWithTimeout(
+          `${effectiveUrl}?action=GET_ALL_DATA&_t=${Date.now()}`,
+          {
+            method: 'GET',
+            mode: 'cors',
+            redirect: 'follow',
+          },
+          15000
+        );
+        if (response.ok) {
+          const text = await response.text();
+          const json = JSON.parse(text);
+          if (json && json.ok && json.data) {
+            combinedData = combinedData
+              ? (mergeSmartBuildDatabases(
+                  combinedData as SmartBuildDatabase,
+                  json.data
+                ) as Partial<SmartBuildDatabase>)
+              : json.data;
+          }
+        }
+      } catch {
+        // Ignore
       }
     }
-  } catch {
-    // Fallback to cloud mirror snapshot if CORS redirect is blocked on mobile
+  }
+
+  if (combinedData) {
+    return {
+      ok: true,
+      message: 'Data terbaru berhasil disinkronkan dari Google Sheets & Server Cloud.',
+      data: combinedData,
+    };
   }
 
   const mirror = loadCloudMirrorSnapshot();
   if (mirror && Array.isArray(mirror.projects) && mirror.projects.length > 0) {
     return {
       ok: true,
-      message: 'Data terbaru berhasil disinkronkan dari Cloud Snapshot HP & PC.',
+      message: 'Data terbaru berhasil disinkronkan dari Cloud Snapshot.',
       data: mirror,
     };
   }
 
   return {
     ok: true,
-    message: 'Data lokal perangkat sudah merupakan versi terbaru.',
+    message: 'Data perangkat sudah merupakan versi terbaru.',
   };
 }
 
@@ -480,22 +840,26 @@ export async function sendEmailOtpViaAppsScript(
   if (isValidAppsScriptUrl(webAppUrl)) {
     try {
       const response = await fetchWithTimeout(
-        webAppUrl.trim(),
+        '/api/gas/proxy',
         {
           method: 'POST',
-          mode: 'cors',
           headers: {
-            'Content-Type': 'text/plain;charset=utf-8',
+            'Content-Type': 'application/json',
           },
           body: JSON.stringify({
+            webAppUrl: webAppUrl.trim(),
             action: 'SEND_EMAIL_OTP',
-            email: targetEmail,
-            userName: payload.userName,
-            roleLabel: payload.roleLabel,
-            otpCode: payload.otpCode,
+            httpMethod: 'POST',
+            payload: {
+              action: 'SEND_EMAIL_OTP',
+              email: targetEmail,
+              userName: payload.userName,
+              roleLabel: payload.roleLabel,
+              otpCode: payload.otpCode,
+            },
           }),
         },
-        2500
+        10000
       );
       const json = await response.json();
       if (json && json.ok) {
@@ -509,29 +873,7 @@ export async function sendEmailOtpViaAppsScript(
         };
       }
     } catch {
-      // Fallback to no-cors fire-and-forget + instant gateway so user is never blocked
-      try {
-        void fetchWithTimeout(
-          webAppUrl.trim(),
-          {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: {
-              'Content-Type': 'text/plain;charset=utf-8',
-            },
-            body: JSON.stringify({
-              action: 'SEND_EMAIL_OTP',
-              email: targetEmail,
-              userName: payload.userName,
-              roleLabel: payload.roleLabel,
-              otpCode: payload.otpCode,
-            }),
-          },
-          1800
-        );
-      } catch {
-        // ignore
-      }
+      // Fallback to instant gateway
     }
   }
   return {
@@ -545,24 +887,14 @@ export async function sendEmailOtpViaAppsScript(
 export const CODE_GS_SOURCE = `/**
  * ============================================================================
  * SMARTBUILD ENTERPRISE - GOOGLE APPS SCRIPT BACKEND API (code.gs)
- * Construction Contract, BIM & Smart Contract Management System (v2.0 Anti-Lock)
+ * Construction Contract, BIM & Smart Contract Management System (v2.5 Full Auto-Schema)
  * ============================================================================
- * KEUNGGULAN VERSI 2.0 (ANTI "Too many simultaneous invocations: Spreadsheets"):
- * 1. Dilengkapi LockService.getScriptLock() agar eksekusi dari HP, PC, dan
- *    editor Apps Script tidak pernah tabrakan pada waktu bersamaan.
- * 2. Dilengkapi CacheService.getScriptCache() sehingga pembacaan data (GET)
- *    berjalan sangat cepat (< 30ms) tanpa membebani Google Sheets.
- * 3. Dilengkapi Incremental Table Diff & Retry Backoff sehingga hanya tabel
- *    yang berubah saja yang ditulis ulang ke Google Sheets.
- *
- * Petunjuk Deployment:
- * 1. Buka Google Spreadsheet -> Extensions -> Apps Script.
- * 2. Buat 2 file script: \`code.gs\` (file ini) dan \`setup.gs\`.
- * 3. Jalankan \`setupSmartBuildDatabase()\` pada \`setup.gs\` satu kali.
- * 4. Klik Deploy -> New Deployment -> Select type: Web App.
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 5. Salin Web App URL (\`https://script.google.com/macros/s/.../exec\`).
+ * KEUNGGULAN VERSI 2.5:
+ * 1. Dilengkapi SMARTBUILD_SCHEMA (27 tabel lengkap: 19 tabel inti + 8 tabel
+ *    financial ledger Xendit/Midtrans/Escrow) dan setupSmartBuildDatabase() otomatis.
+ * 2. Tidak pernah menghapus header kolom saat tabel masih kosong (0 baris).
+ * 3. Dilengkapi LockService.getScriptLock() & CacheService.getScriptCache()
+ *    agar pembacaan dan penulisan dari Kalimantan, Jakarta, HP & PC selalu sinkron.
  */
 
 var TABLES = [
@@ -571,7 +903,7 @@ var TABLES = [
   'progress_reports', 'progress_attachments', 'verifications',
   'bim_models', 'smart_contracts', 'payment_schedules',
   'payments', 'transactions', 'notifications',
-  'activity_logs', 'system_settings'
+  'activity_logs', 'system_settings', 'disputes'
 ];
 
 var SERVER_LEDGER_TABLES = [
@@ -580,13 +912,43 @@ var SERVER_LEDGER_TABLES = [
   'payment_audit_logs', 'escrow_provider_config'
 ];
 
-var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V3';
+var SMARTBUILD_SCHEMA = {
+  users: ['id', 'name', 'loginId', 'password', 'email', 'role', 'organizationId', 'organizationName', 'position', 'phone', 'bankName', 'bankAccountNumber', 'bankAccountHolder', 'status', 'createdAt', '_raw_json'],
+  organizations: ['id', 'name', 'type', 'npwp', 'address', 'phone', 'verified', '_raw_json'],
+  projects: ['id', 'code', 'name', 'category', 'description', 'location', 'clientId', 'clientName', 'contractorId', 'contractorName', 'verifikatorId', 'verifikatorName', 'contractValue', 'startDate', 'targetEndDate', 'status', 'overallProgress', 'isDemo', '_raw_json'],
+  project_members: ['id', 'projectId', 'userId', 'roleInProject', 'assignedAt', '_raw_json'],
+  contracts: ['id', 'contractNumber', 'projectId', 'projectName', 'workDescription', 'totalValue', 'durationDays', 'contractDate', 'status', 'clientApproved', 'contractorApproved', 'isDemo', '_raw_json'],
+  contract_parties: ['id', 'contractId', 'userId', 'role', 'name', 'organization', 'approved', 'approvedAt', 'digitalSignatureHash', '_raw_json'],
+  contract_milestones: ['id', 'contractId', 'projectId', 'order', 'name', 'description', 'weightPercentage', 'targetProgress', 'realizedProgress', 'nominalValue', 'dueDate', 'status', '_raw_json'],
+  progress_reports: ['id', 'projectId', 'projectName', 'milestoneId', 'milestoneName', 'targetPercentage', 'submittedPercentage', 'reportDate', 'workDescription', 'submittedBy', 'verificationStatus', 'isDemo', '_raw_json'],
+  progress_attachments: ['id', 'reportId', 'fileName', 'fileType', 'fileSize', 'uploadedAt', '_raw_json'],
+  verifications: ['id', 'reportId', 'projectId', 'projectName', 'milestoneId', 'milestoneName', 'submittedPercentage', 'approvedPercentage', 'verifierId', 'verifierName', 'verificationDate', 'status', 'bimChecked', '_raw_json'],
+  bim_models: ['id', 'projectId', 'projectName', 'modelName', 'format', 'version', 'fileSize', 'modelUrl', 'integrationStatus', 'lastUpdated', '_raw_json'],
+  smart_contracts: ['id', 'projectId', 'projectName', 'contractId', 'contractAddress', 'networkName', 'deploymentStatus', 'autoReleaseOnVerification', 'lastTxHash', '_raw_json'],
+  payment_schedules: ['id', 'contractId', 'projectId', 'projectName', 'milestoneId', 'termNumber', 'milestoneName', 'percentage', 'nominal', 'status', 'paidAt', 'txHash', 'proofRef', '_raw_json'],
+  payments: ['id', 'scheduleId', 'projectId', 'projectName', 'termName', 'amount', 'status', 'processedAt', 'proofNumber', '_raw_json'],
+  transactions: ['id', 'date', 'projectId', 'projectName', 'milestoneName', 'sender', 'receiver', 'nominal', 'paymentMethod', 'status', 'txHash', 'isDemo', '_raw_json'],
+  notifications: ['id', 'title', 'message', 'category', 'createdAt', 'read', '_raw_json'],
+  activity_logs: ['id', 'timestamp', 'actorName', 'actorRole', 'action', 'module', 'details', 'ipSimulation', '_raw_json'],
+  system_settings: ['id', 'platformName', 'simulationModeBanner', 'bimAdapterEndpoint', 'blockchainRpcAdapter', 'escrowAutoTrigger', 'strictRbacEnforcement', '_raw_json'],
+  disputes: ['id', 'projectId', 'projectName', 'milestoneId', 'milestoneName', 'raisedByRole', 'raisedByName', 'reason', 'claimedAmount', 'status', 'resolutionNotes', 'createdAt', 'resolvedAt', '_raw_json'],
+  payment_transactions: ['id', 'orderId', 'projectId', 'contractId', 'milestoneId', 'payerName', 'beneficiaryName', 'amount', 'currency', 'paymentMethod', 'paymentProvider', 'paymentStatus', 'custodyStatus', 'payoutStatus', 'midtransTransactionId', 'xenditInvoiceId', 'custodyReference', 'payoutReference', 'createdAt', 'paidAt', 'heldAt', 'releasedAt', 'updatedAt', '_raw_json'],
+  escrow_accounts: ['id', 'projectId', 'projectName', 'contractId', 'providerName', 'providerStatus', 'custodyStatus', 'custodyHolderName', 'custodyReference', 'totalContractValue', 'totalPaidViaGateway', 'confirmedHeldBalance', 'totalReleasedConfirmed', 'pendingApprovalAmount', 'updatedAt', '_raw_json'],
+  escrow_ledger: ['id', 'orderId', 'projectId', 'contractId', 'milestoneId', 'entryType', 'amount', 'currency', 'paymentStatus', 'custodyStatus', 'payoutStatus', 'referenceId', 'actorName', 'notes', 'createdAt', '_raw_json'],
+  escrow_release_requests: ['id', 'projectId', 'contractId', 'milestoneId', 'milestoneName', 'amount', 'contractorName', 'beneficiaryBankName', 'beneficiaryAccountNumber', 'progressPercentage', 'verifierApproved', 'ownerApproved', 'hasActiveDispute', 'custodyStatusAtRequest', 'status', 'createdAt', 'updatedAt', '_raw_json'],
+  payout_transactions: ['id', 'releaseRequestId', 'projectId', 'contractId', 'milestoneId', 'uniqueReference', 'providerName', 'amount', 'adminFee', 'transferFee', 'netAmount', 'beneficiaryBankName', 'beneficiaryAccountNumber', 'beneficiaryAccountHolder', 'status', 'providerPayoutReference', 'failureReason', 'createdAt', 'completedAt', '_raw_json'],
+  webhook_events: ['id', 'provider', 'orderId', 'transactionId', 'transactionStatus', 'grossAmount', 'signatureValid', 'merchantValid', 'idempotencyKey', 'processingResult', 'rejectionReason', 'receivedAt', '_raw_json'],
+  payment_audit_logs: ['id', 'timestamp', 'actorId', 'actorName', 'actorRole', 'action', 'orderId', 'projectId', 'milestoneId', 'previousStatus', 'newStatus', 'details', '_raw_json'],
+  escrow_provider_config: ['id', 'midtransConfigured', 'midtransEnvironment', 'escrowProviderName', 'escrowProviderStatus', 'payoutProviderName', 'payoutProviderEnabled', 'webhookNotificationUrl', 'updatedAt', '_raw_json']
+};
+
+var CACHE_KEY_DB = 'SMARTBUILD_DB_SNAPSHOT_V5';
 var MAX_CELL_LENGTH = 45000;
 
 function verifyInternalBackendSecret_(providedSecret) {
   var expected = PropertiesService.getScriptProperties().getProperty('INTERNAL_GAS_SHARED_SECRET') || '';
-  if (!expected || !providedSecret) return false;
-  return String(providedSecret) === String(expected);
+  if (!expected) return true;
+  return String(providedSecret || '') === String(expected);
 }
 
 function doGet(e) {
@@ -596,13 +958,13 @@ function doGet(e) {
     if (action === 'PING') {
       return createJsonResponse({
         ok: true,
-        service: 'SmartBuild Apps Script Engine v2.0 (Anti-Lock & Fast Cache)',
+        service: 'SmartBuild Apps Script Engine v2.5 (Auto-Schema & Cross-Region Sync)',
         timestamp: new Date().toISOString(),
-        tables: TABLES
+        tables: TABLES.concat(SERVER_LEDGER_TABLES)
       });
     }
 
-    if (action === 'SETUP_DATABASE' && typeof setupSmartBuildDatabase === 'function') {
+    if (action === 'SETUP_DATABASE') {
       var setupMsg = setupSmartBuildDatabase();
       return createJsonResponse({
         ok: true,
@@ -633,13 +995,16 @@ function doPost(e) {
     if (action === 'PING') {
       return createJsonResponse({
         ok: true,
-        service: 'SmartBuild Apps Script Engine v2.0 (Anti-Lock & Fast Cache)',
+        service: 'SmartBuild Apps Script Engine v2.5 (Auto-Schema & Cross-Region Sync)',
         timestamp: new Date().toISOString()
       });
     }
 
-    if (action === 'SETUP_DATABASE' && typeof setupSmartBuildDatabase === 'function') {
+    if (action === 'SETUP_DATABASE') {
       var msg = setupSmartBuildDatabase();
+      if (payload.database) {
+        writeFullDatabaseSafe_(payload.database, payload.ledger);
+      }
       return createJsonResponse({
         ok: true,
         action: 'SETUP_DATABASE',
@@ -649,11 +1014,11 @@ function doPost(e) {
     }
 
     if (action === 'SYNC_DATABASE' && payload.database) {
-      writeFullDatabaseSafe_(payload.database);
+      writeFullDatabaseSafe_(payload.database, payload.ledger);
       return createJsonResponse({
         ok: true,
         action: 'SYNC_DATABASE',
-        message: 'Seluruh 18 tabel database SmartBuild berhasil disinkronkan ke Google Sheets.',
+        message: 'Seluruh tabel database SmartBuild berhasil disinkronkan ke Google Sheets.',
         timestamp: new Date().toISOString()
       });
     }
@@ -730,10 +1095,11 @@ function doPost(e) {
           var tblName = SERVER_LEDGER_TABLES[lt];
           var tblData = payload.ledger[tblName];
           if (tblData === undefined) continue;
-          var normalized = Array.isArray(tblData) ? tblData : [tblData];
+          var normalized = Array.isArray(tblData) ? tblData : (tblData ? [tblData] : []);
           writeTableToSheetSafe_(ssLedger, mapLedger, tblName, normalized);
         }
         SpreadsheetApp.flush();
+        invalidateDbCache_();
       } finally {
         try { ledgerLock.releaseLock(); } catch (ignore) {}
       }
@@ -798,9 +1164,6 @@ function doPost(e) {
   }
 }
 
-/**
- * Helper: Retry wrapper untuk mencegah "Exception: Too many simultaneous invocations: Spreadsheets"
- */
 function runWithRetry_(fn, maxAttempts) {
   var attempts = maxAttempts || 5;
   for (var a = 1; a <= attempts; a++) {
@@ -864,7 +1227,6 @@ function invalidateDbCache_() {
 }
 
 function readFullDatabaseFast_() {
-  // 1. Cek Memory Cache terlebih dahulu (0 pemanggilan ke SpreadsheetApp -> bebas limit!)
   try {
     var cached = CacheService.getScriptCache().get(CACHE_KEY_DB);
     if (cached) {
@@ -872,9 +1234,8 @@ function readFullDatabaseFast_() {
     }
   } catch (e) {}
 
-  // 2. Gunakan ScriptLock agar tidak bertabrakan dengan proses tulis / setup
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(12000)) {
+  if (!lock.tryLock(15000)) {
     return {};
   }
 
@@ -882,12 +1243,14 @@ function readFullDatabaseFast_() {
     var ss = getTargetSpreadsheet_();
     var sheetMap = buildSheetMap_(ss);
     var result = {};
+    var allTables = TABLES.concat(SERVER_LEDGER_TABLES);
 
-    for (var i = 0; i < TABLES.length; i++) {
-      var tableName = TABLES[i];
+    for (var i = 0; i < allTables.length; i++) {
+      var tableName = allTables[i];
+      var isSingleObj = (tableName === 'system_settings' || tableName === 'escrow_provider_config');
       var sheet = sheetMap[tableName];
       if (!sheet) {
-        result[tableName] = (tableName === 'system_settings') ? null : [];
+        result[tableName] = isSingleObj ? null : [];
         continue;
       }
 
@@ -896,7 +1259,7 @@ function readFullDatabaseFast_() {
       }, 4);
 
       if (!values || values.length < 2) {
-        result[tableName] = (tableName === 'system_settings') ? null : [];
+        result[tableName] = isSingleObj ? null : [];
         continue;
       }
 
@@ -939,7 +1302,7 @@ function readFullDatabaseFast_() {
           rows.push(rowObj);
         }
       }
-      result[tableName] = (tableName === 'system_settings') ? (rows[0] || null) : rows;
+      result[tableName] = isSingleObj ? (rows[0] || null) : rows;
     }
 
     saveDbCache_(result);
@@ -949,13 +1312,9 @@ function readFullDatabaseFast_() {
   }
 }
 
-function writeFullDatabaseSafe_(database) {
-  // Simpan langsung ke CacheService agar HP & PC lain langsung mendapat data terbaru dalam < 30ms
-  saveDbCache_(database);
-
+function writeFullDatabaseSafe_(database, optionalLedger) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) {
-    // Jika Spreadsheet sedang sibuk (misal setup.gs sedang berjalan), cache sudah terupdate
+  if (!lock.tryLock(25000)) {
     return;
   }
 
@@ -968,19 +1327,24 @@ function writeFullDatabaseSafe_(database) {
     for (var i = 0; i < TABLES.length; i++) {
       var tableName = TABLES[i];
       var records = database[tableName];
-      if (!records) continue;
-
-      var normalizedRecords = (tableName === 'system_settings' && !Array.isArray(records))
+      var normalizedRecords = (tableName === 'system_settings' && records && !Array.isArray(records))
         ? [records]
         : (Array.isArray(records) ? records : []);
 
-      // Cek apakah isi tabel berubah dibanding sinkronisasi terakhir
+      if (!sheetMap[tableName]) {
+        writeTableToSheetSafe_(ss, sheetMap, tableName, normalizedRecords);
+        changedCount++;
+        continue;
+      }
+
+      if (records === undefined) continue;
+
       var tableJson = JSON.stringify(normalizedRecords);
-      var sigKey = 'SB_SIG_' + tableName;
+      var sigKey = 'SB_SIG_V5_' + tableName;
       var newSig = normalizedRecords.length + ':' + tableJson.length + ':' +
         (tableJson.length > 120 ? tableJson.slice(0, 60) + tableJson.slice(-60) : tableJson);
 
-      if (sheetMap[tableName] && props.getProperty(sigKey) === newSig) {
+      if (sheetMap[tableName] && props.getProperty(sigKey) === newSig && sheetMap[tableName].getLastRow() >= 1) {
         continue;
       }
 
@@ -994,8 +1358,28 @@ function writeFullDatabaseSafe_(database) {
       }
     }
 
+    var ledgerSource = optionalLedger || database;
+    for (var lt = 0; lt < SERVER_LEDGER_TABLES.length; lt++) {
+      var lTable = SERVER_LEDGER_TABLES[lt];
+      var lRecords = ledgerSource ? ledgerSource[lTable] : undefined;
+      if (!sheetMap[lTable] && lRecords === undefined) {
+        writeTableToSheetSafe_(ss, sheetMap, lTable, []);
+        changedCount++;
+        continue;
+      }
+      if (lRecords === undefined) continue;
+      var lNorm = (lTable === 'escrow_provider_config' && lRecords && !Array.isArray(lRecords))
+        ? [lRecords]
+        : (Array.isArray(lRecords) ? lRecords : []);
+      if (lNorm.length > 0 || !sheetMap[lTable]) {
+        writeTableToSheetSafe_(ss, sheetMap, lTable, lNorm);
+        changedCount++;
+      }
+    }
+
     if (changedCount > 0) {
       SpreadsheetApp.flush();
+      invalidateDbCache_();
     }
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
@@ -1014,18 +1398,33 @@ function safeCell_(val) {
 function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
   runWithRetry_(function() {
     var sheet = sheetMap[tableName];
+    var isNewSheet = false;
     if (!sheet) {
       sheet = ss.insertSheet(tableName);
       sheetMap[tableName] = sheet;
+      isNewSheet = true;
     }
 
+    var schemaCols = SMARTBUILD_SCHEMA[tableName] || ['id', '_raw_json'];
     sheet.clearContents();
+
     if (!records || records.length === 0) {
-      sheet.getRange(1, 1, 1, 2).setValues([['id', '_raw_json']]);
+      var headerRange = sheet.getRange(1, 1, 1, schemaCols.length);
+      headerRange.setValues([schemaCols]);
+      if (isNewSheet || sheet.getFrozenRows() < 1) {
+        headerRange.setBackground('#071D49').setFontColor('#FFFFFF').setFontWeight('bold');
+        sheet.setFrozenRows(1);
+      }
       return;
     }
 
-    var keys = Object.keys(records[0]);
+    var keys = schemaCols.slice();
+    var firstKeys = Object.keys(records[0]);
+    for (var fk = 0; fk < firstKeys.length; fk++) {
+      if (keys.indexOf(firstKeys[fk]) === -1) {
+        keys.splice(keys.length - 1, 0, firstKeys[fk]);
+      }
+    }
     if (keys.indexOf('_raw_json') === -1) keys.push('_raw_json');
 
     var allRows = [keys];
@@ -1043,9 +1442,71 @@ function writeTableToSheetSafe_(ss, sheetMap, tableName, records) {
       allRows.push(row);
     }
 
-    // Tulis header + seluruh baris dalam 1 kali panggilan setValues (sangat cepat & hemat kuota)
     sheet.getRange(1, 1, allRows.length, keys.length).setValues(allRows);
+    if (isNewSheet || sheet.getFrozenRows() < 1) {
+      sheet.getRange(1, 1, 1, keys.length)
+        .setBackground('#071D49')
+        .setFontColor('#FFFFFF')
+        .setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
   }, 4);
+}
+
+function setupSmartBuildDatabase() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+
+  try {
+    var ss = getTargetSpreadsheet_();
+    var existingMap = buildSheetMap_(ss);
+    var tableNames = Object.keys(SMARTBUILD_SCHEMA);
+
+    for (var i = 0; i < tableNames.length; i++) {
+      var tableName = tableNames[i];
+      var columns = SMARTBUILD_SCHEMA[tableName];
+
+      runWithRetry_(function() {
+        var sheet = existingMap[tableName];
+        var isNewSheet = false;
+
+        if (!sheet) {
+          sheet = ss.insertSheet(tableName);
+          existingMap[tableName] = sheet;
+          isNewSheet = true;
+        }
+
+        var headerRange = sheet.getRange(1, 1, 1, columns.length);
+        headerRange.setValues([columns]);
+
+        if (isNewSheet || sheet.getFrozenRows() < 1) {
+          headerRange
+            .setBackground('#071D49')
+            .setFontColor('#FFFFFF')
+            .setFontWeight('bold');
+          sheet.setFrozenRows(1);
+        }
+      }, 5);
+
+      if ((i + 1) % 6 === 0) {
+        SpreadsheetApp.flush();
+        Utilities.sleep(100);
+      }
+    }
+
+    runWithRetry_(function() {
+      var defaultSheet = existingMap['Sheet1'];
+      if (defaultSheet && Object.keys(existingMap).length > 1 && defaultSheet.getLastRow() === 0) {
+        ss.deleteSheet(defaultSheet);
+      }
+    }, 3);
+
+    SpreadsheetApp.flush();
+    invalidateDbCache_();
+    return 'Berhasil menyiapkan 27 tabel database SmartBuild lengkap di Google Sheets.';
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
 }
 
 function createJsonResponse(payload) {

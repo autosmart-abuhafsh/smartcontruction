@@ -1,6 +1,11 @@
-import type { UserRole } from '../src/types/smartbuild';
+import type { SmartBuildDatabase, UserRole } from '../src/types/smartbuild';
 import { getEscrowCustodyAdapter } from './escrowAdapter';
-import { globalFinancialLedger, FinancialLedgerEngine } from './ledgerStore';
+import {
+  globalFinancialLedger,
+  FinancialLedgerEngine,
+  getSharedCloudState,
+  updateSharedCloudState,
+} from './ledgerStore';
 import { getMidtransPublicConfig } from './midtransClient';
 import { getPayoutRuntimeConfig } from './payoutAdapter';
 import { fetchXenditBalance, getXenditPublicConfig } from './xenditClient';
@@ -583,4 +588,237 @@ export async function handleXenditBalance(
       error: bal.error,
     },
   };
+}
+
+export async function handleSimulateXenditPayment(
+  req: GenericHttpRequest,
+  ledger: FinancialLedgerEngine = globalFinancialLedger
+): Promise<GenericHttpResponse> {
+  if ((req.method || 'POST').toUpperCase() !== 'POST') {
+    return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+  }
+
+  const actor = verifySessionToken(getHeader(req, 'authorization')) || {
+    userId: 'usr-owner-sim',
+    name: 'Pemilik Proyek (Mode Tes)',
+    email: 'owner@smartbuild.id',
+    role: 'client' as UserRole,
+    issuedAt: Date.now(),
+    expiresAt: Date.now() + 3600000,
+  };
+
+  await ledger.hydrateFromAppsScriptOnce();
+  const body = parseBody(req.body);
+  const orderId = String(body.orderId || body.invoiceId || '').trim();
+  const paymentChannel = body.paymentChannel ? String(body.paymentChannel) : 'MANDIRI_VA';
+
+  if (!orderId) {
+    return {
+      status: 400,
+      body: { ok: false, error: 'Parameter orderId atau invoiceId wajib diisi.' },
+    };
+  }
+
+  const result = await ledger.simulateXenditPayment(actor, {
+    orderId,
+    paymentChannel,
+  });
+
+  return {
+    status: result.httpStatus,
+    body: {
+      ok: result.ok,
+      code: result.code,
+      error: result.error,
+      transaction: result.transaction,
+      ledger: ledger.getLedgerState(),
+    },
+  };
+}
+
+export async function handleSyncCloudState(
+  req: GenericHttpRequest,
+  ledger: FinancialLedgerEngine = globalFinancialLedger
+): Promise<GenericHttpResponse> {
+  const method = (req.method || 'GET').toUpperCase();
+  await ledger.hydrateFromAppsScriptOnce();
+
+  if (method === 'GET') {
+    const state = getSharedCloudState();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        version: state.version,
+        updatedAt: state.updatedAt,
+        updatedBy: state.updatedBy,
+        webAppUrl: state.webAppUrl,
+        database: state.database,
+        ledger: state.ledger,
+      },
+    };
+  }
+
+  if (method === 'POST') {
+    const body = parseBody(req.body);
+    const incomingDb =
+      body.database && typeof body.database === 'object'
+        ? (body.database as Partial<SmartBuildDatabase>)
+        : undefined;
+    const webAppUrl = typeof body.webAppUrl === 'string' ? body.webAppUrl.trim() : undefined;
+    const updatedBy =
+      typeof body.updatedBy === 'string' ? sanitizeText(body.updatedBy, 100) : 'SmartBuild User';
+
+    const next = updateSharedCloudState({
+      database: incomingDb,
+      webAppUrl,
+      updatedBy,
+    });
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        version: next.version,
+        updatedAt: next.updatedAt,
+        updatedBy: next.updatedBy,
+        webAppUrl: next.webAppUrl,
+        database: next.database,
+        ledger: next.ledger,
+      },
+    };
+  }
+
+  return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+}
+
+export async function handleAppsScriptProxy(
+  req: GenericHttpRequest,
+  ledger: FinancialLedgerEngine = globalFinancialLedger,
+  fetchImpl: typeof fetch = fetch
+): Promise<GenericHttpResponse> {
+  if ((req.method || 'POST').toUpperCase() !== 'POST') {
+    return { status: 405, body: { ok: false, error: 'Method Not Allowed' } };
+  }
+
+  const body = parseBody(req.body);
+  const rawUrl = typeof body.webAppUrl === 'string' ? body.webAppUrl.trim() : '';
+  const targetUrl = rawUrl || ledger.getActiveAppsScriptUrl();
+
+  if (
+    !targetUrl ||
+    !targetUrl.startsWith('https://script.google.com/macros/s/') ||
+    !targetUrl.endsWith('/exec')
+  ) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        error:
+          'URL Web App Google Apps Script tidak valid. Pastikan diawali https://script.google.com/macros/s/ dan diakhiri /exec.',
+      },
+    };
+  }
+
+  // Remember this URL on the server so all connected clients (e.g. Kalimantan) automatically share it
+  updateSharedCloudState({ webAppUrl: targetUrl });
+
+  const action = String(body.action || 'PING')
+    .trim()
+    .toUpperCase();
+  const method = String(body.httpMethod || (action === 'GET_ALL' || action === 'PING' ? 'GET' : 'POST')).toUpperCase();
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      let response: Response;
+      if (method === 'GET') {
+        const sep = targetUrl.includes('?') ? '&' : '?';
+        const getUrl = `${targetUrl}${sep}action=${encodeURIComponent(action)}&t=${Date.now()}`;
+        response = await fetchImpl(getUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json, text/plain, */*' },
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+      } else {
+        const payloadToSend = {
+          ...(typeof body.payload === 'object' && body.payload ? body.payload : {}),
+          action,
+          ledger: ledger.getLedgerState(),
+          timestamp: new Date().toISOString(),
+        };
+        response = await fetchImpl(targetUrl, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json, text/plain, */*',
+            'Content-Type': 'text/plain;charset=utf-8',
+          },
+          body: JSON.stringify(payloadToSend),
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+      }
+
+      const rawText = await response.text();
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.ok && parsed.data && typeof parsed.data === 'object') {
+          const dataObj = parsed.data as Partial<SmartBuildDatabase> & Partial<Record<string, unknown>>;
+          updateSharedCloudState({
+            database: dataObj,
+            webAppUrl: targetUrl,
+            updatedBy: 'Google Apps Script Sync',
+          });
+          ledger.applyLedgerSnapshot(dataObj as unknown as Record<string, never>);
+        }
+        return {
+          status: 200,
+          body: {
+            ...parsed,
+            proxiedViaServer: true,
+          },
+        };
+      }
+
+      if (rawText.includes('<!DOCTYPE html>') || rawText.includes('Google Accounts')) {
+        return {
+          status: 200,
+          body: {
+            ok: false,
+            error:
+              'Deployment Google Apps Script meminta login Google. Pastikan saat Deploy -> Manage Deployments dipilih "Who has access: Anyone" (Siapa saja), lalu klik Deploy versi baru.',
+          },
+        };
+      }
+
+      return {
+        status: response.ok ? 200 : 502,
+        body: {
+          ok: response.ok,
+          message: rawText.slice(0, 300) || `HTTP ${response.status}`,
+        },
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    return {
+      status: 502,
+      body: {
+        ok: false,
+        error:
+          err instanceof Error
+            ? `Gagal menghubungi Google Apps Script: ${err.message}`
+            : 'Koneksi ke Google Apps Script timeout.',
+      },
+    };
+  }
 }

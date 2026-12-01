@@ -15,7 +15,10 @@ import {
   generateUniqueId,
   readAndCompressUploadedFile,
 } from '../utils/calculations';
-import { RealEscrowMidtransSection } from './RealEscrowMidtransSection';
+import {
+  BackendPaymentSyncEvent,
+  RealEscrowMidtransSection,
+} from './RealEscrowMidtransSection';
 
 export interface EscrowDepositSubmitPayload {
   projectId: string;
@@ -50,6 +53,7 @@ interface EscrowWorkflowViewProps {
   hasActiveDisputes?: boolean;
   onNavigateToProjects?: () => void;
   onSwitchToCitra?: () => void;
+  onSyncBackendPaymentEvent?: (event: BackendPaymentSyncEvent) => void;
 }
 
 export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
@@ -57,6 +61,7 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
   currentUser,
   hasActiveDisputes = false,
   onNavigateToProjects,
+  onSyncBackendPaymentEvent,
 }) => {
   const effectiveUser = currentUser || db.users[0];
   const [selectedProjectId, setSelectedProjectId] = useState<string>(
@@ -137,13 +142,14 @@ export const EscrowWorkflowView: React.FC<EscrowWorkflowViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* PRIMARY REAL MIDTRANS SNAP, ESCROW CUSTODY ADAPTER, RELEASE REQUEST & PAYOUT MODULE */}
+      {/* PRIMARY REAL MIDTRANS SNAP / XENDIT MODE TES, ESCROW CUSTODY ADAPTER, RELEASE REQUEST & PAYOUT MODULE */}
       {effectiveUser && (
         <RealEscrowMidtransSection
           db={db}
           currentUser={effectiveUser}
           hasActiveDisputes={hasActiveDisputes}
           onNavigateToProjects={onNavigateToProjects}
+          onSyncBackendPaymentEvent={onSyncBackendPaymentEvent}
         />
       )}
 
@@ -448,12 +454,14 @@ interface DisputeManagementViewProps {
   db: SmartBuildDatabase;
   currentUser: User;
   onActiveDisputeChange?: (hasActive: boolean) => void;
+  onRecordActivityLog?: (action: string, moduleName: string, details: string) => void;
 }
 
 export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
   db,
   currentUser,
   onActiveDisputeChange,
+  onRecordActivityLog,
 }) => {
   const [disputes, setDisputes] = useState<ConstructionDisputeRecord[]>([]);
 
@@ -538,6 +546,11 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
     setFeedback(
       `Keberatan baru (${newDispute.id}) untuk "${newDispute.projectName} — ${newDispute.stageName}" berhasil diajukan. Smart Contract otomatis menahan pencairan dana tahapan terkait.`
     );
+    onRecordActivityLog?.(
+      'SUBMIT_DISPUTE_H185',
+      'Sengketa Konstruksi',
+      `Mengajukan keberatan/sengketa (${newDispute.id}) pada ${newDispute.projectName} (${newDispute.stageName}): "${newDispute.title}".`
+    );
   };
 
   const handleAddDisputeResponse = (disputeId: string) => {
@@ -570,6 +583,11 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
       )
     );
     setResponseDrafts((prev) => ({ ...prev, [disputeId]: '' }));
+    onRecordActivityLog?.(
+      'RESPOND_DISPUTE',
+      'Sengketa Konstruksi',
+      `Menambahkan tanggapan pada sengketa ${disputeId}: "${draft}".`
+    );
   };
 
   const handleResolveDispute = (disputeId: string, proven: boolean) => {
@@ -600,6 +618,11 @@ export const DisputeManagementView: React.FC<DisputeManagementViewProps> = ({
       )
     );
     setFeedback(`Keputusan akhir untuk sengketa ${disputeId} berhasil ditetapkan.`);
+    onRecordActivityLog?.(
+      'RESOLVE_DISPUTE_H195',
+      'Sengketa Konstruksi',
+      `Menetapkan putusan sengketa ${disputeId}: ${proven ? 'Terbukti & Selesai Perbaikan (H190–H195)' : 'Tidak Terbukti & Buka Kunci Dana (H195)'}.`
+    );
   };
 
   return (

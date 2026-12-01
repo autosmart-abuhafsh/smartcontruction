@@ -58,7 +58,10 @@ import {
   AppsScriptConfig,
   DEFAULT_APPS_SCRIPT_CONFIG,
   isValidAppsScriptUrl,
+  mergeSmartBuildDatabases,
   pullDatabaseFromAppsScript,
+  pullSharedCloudState,
+  pushSharedCloudState,
   resolveInitialAppsScriptConfig,
   syncDatabaseToAppsScript,
 } from './services/appsScriptService';
@@ -87,6 +90,7 @@ import {
   DisputeManagementView,
   EscrowWorkflowView,
 } from './components/EscrowAndDisputesView';
+import { BackendPaymentSyncEvent } from './components/RealEscrowMidtransSection';
 import {
   clearPaymentSessionToken,
   ensurePaymentSession,
@@ -231,59 +235,102 @@ export default function App() {
     }
   }, [isDarkMode]);
 
-  // Initial Cloud Database Hydration when Vercel Environment Variable or Apps Script URL is active
+  // Initial Cloud Database Hydration & Continuous Cross-Device Auto-Sync (Kalimantan Client <-> Owner)
   useEffect(() => {
-    if (!isValidAppsScriptUrl(appsScriptConfig.webAppUrl)) return;
     let isCancelled = false;
 
-    const bootstrapFromAppsScript = async () => {
-      const pullRes = await pullDatabaseFromAppsScript(appsScriptConfig.webAppUrl);
-      if (isCancelled) return;
-      if (
-        pullRes.ok &&
-        pullRes.data &&
-        Array.isArray(pullRes.data.projects) &&
-        pullRes.data.projects.length > 0
-      ) {
-        isPullingFromExternalRef.current = true;
-        setDb((prev) => {
-          const nextDb = sanitizeSmartBuildDatabase(
-            {
-              ...prev,
-              ...pullRes.data,
-            },
-            INITIAL_DATABASE
-          );
-          const nextJson = JSON.stringify(nextDb);
-          if (nextJson === lastDbJsonRef.current) {
-            return prev;
-          }
-          lastDbJsonRef.current = nextJson;
-          return nextDb;
-        });
-        setAppsScriptConfig((prev) => ({
-          ...prev,
-          connectionStatus: 'connected',
-          lastSyncedAt: new Date().toISOString(),
-          lastMessage: 'Database berhasil disinkronkan dari Server Cloud SmartBuild.',
-        }));
-      } else if (appsScriptConfig.autoSync) {
-        const pushRes = await syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
+    const pullAndMergeRemoteChanges = async (isInitialBoot = false) => {
+      try {
+        // 1. Always check shared server state (/api/sync/state) first so all connected devices stay in sync
+        const shared = await pullSharedCloudState();
         if (isCancelled) return;
-        setAppsScriptConfig((prev) => ({
-          ...prev,
-          connectionStatus: pushRes.ok ? 'connected' : prev.connectionStatus,
-          lastSyncedAt: pushRes.timestamp || prev.lastSyncedAt,
-          lastMessage: pushRes.message,
-        }));
+
+        let effectiveGasUrl = appsScriptConfig.webAppUrl;
+        if (!isValidAppsScriptUrl(effectiveGasUrl) && shared.webAppUrl && isValidAppsScriptUrl(shared.webAppUrl)) {
+          effectiveGasUrl = shared.webAppUrl;
+          setAppsScriptConfig((prev) => ({
+            ...prev,
+            webAppUrl: shared.webAppUrl!,
+            connectionStatus: 'connected',
+            lastMessage: 'URL Database Cloud disinkronkan otomatis dari Server SmartBuild.',
+          }));
+        }
+
+        let remoteData: Partial<SmartBuildDatabase> | undefined = shared.data;
+
+        // 2. If Google Apps Script URL is configured, also pull latest data via server proxy
+        if (isValidAppsScriptUrl(effectiveGasUrl)) {
+          const pullRes = await pullDatabaseFromAppsScript(effectiveGasUrl);
+          if (isCancelled) return;
+          if (pullRes.ok && pullRes.data) {
+            remoteData = remoteData
+              ? mergeSmartBuildDatabases(
+                  sanitizeSmartBuildDatabase(remoteData, INITIAL_DATABASE),
+                  pullRes.data
+                )
+              : pullRes.data;
+          }
+        }
+
+        if (remoteData) {
+          setDb((prev) => {
+            const merged = sanitizeSmartBuildDatabase(
+              mergeSmartBuildDatabases(prev, remoteData!),
+              INITIAL_DATABASE
+            );
+            const nextJson = JSON.stringify(merged);
+            if (nextJson === lastDbJsonRef.current) {
+              return prev;
+            }
+            isPullingFromExternalRef.current = true;
+            lastDbJsonRef.current = nextJson;
+            try {
+              localStorage.setItem(STORAGE_KEY, nextJson);
+            } catch {
+              // ignore storage error
+            }
+            return merged;
+          });
+          setLastCrossDeviceSyncTime(
+            new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          );
+          if (isValidAppsScriptUrl(effectiveGasUrl)) {
+            setAppsScriptConfig((prev) => ({
+              ...prev,
+              connectionStatus: 'connected',
+              lastSyncedAt: new Date().toISOString(),
+              lastMessage: 'Sinkronisasi otomatis lintas perangkat aktif.',
+            }));
+          }
+        } else if (isInitialBoot && isValidAppsScriptUrl(effectiveGasUrl)) {
+          const pushRes = await syncDatabaseToAppsScript(effectiveGasUrl, db);
+          if (isCancelled) return;
+          setAppsScriptConfig((prev) => ({
+            ...prev,
+            connectionStatus: pushRes.ok ? 'connected' : prev.connectionStatus,
+            lastSyncedAt: pushRes.timestamp || prev.lastSyncedAt,
+            lastMessage: pushRes.message,
+          }));
+        }
+      } catch {
+        // ignore network transient errors
       }
     };
 
-    void bootstrapFromAppsScript();
+    void pullAndMergeRemoteChanges(true);
+
+    // Poll every 6 seconds so remote clients (e.g. in Kalimantan) see changes automatically
+    const pollInterval = window.setInterval(() => {
+      if (!isSyncingRef.current) {
+        void pullAndMergeRemoteChanges(false);
+      }
+    }, 6000);
+
     return () => {
       isCancelled = true;
+      window.clearInterval(pollInterval);
     };
-  }, []);
+  }, [appsScriptConfig.webAppUrl]);
 
   // Persist DB changes and debounce background cloud push so rapid edits never flood Google Sheets
   useEffect(() => {
@@ -321,6 +368,9 @@ export default function App() {
       return;
     }
 
+    // Always push to shared server state (/api/sync/state) immediately so other devices see changes within seconds
+    void pushSharedCloudState(db, appsScriptConfig.webAppUrl);
+
     if (appsScriptConfig.autoSync && isValidAppsScriptUrl(appsScriptConfig.webAppUrl)) {
       if (syncDebounceTimerRef.current) {
         window.clearTimeout(syncDebounceTimerRef.current);
@@ -338,7 +388,7 @@ export default function App() {
             }));
           }
         });
-      }, 1500);
+      }, 1200);
     }
   }, [db]);
 
@@ -351,7 +401,10 @@ export default function App() {
           const parsed = JSON.parse(raw) as Partial<SmartBuildDatabase>;
           isPullingFromExternalRef.current = true;
           setDb((prev) => {
-            const nextDb = sanitizeSmartBuildDatabase({ ...prev, ...parsed }, INITIAL_DATABASE);
+            const nextDb = sanitizeSmartBuildDatabase(
+              mergeSmartBuildDatabases(prev, parsed),
+              INITIAL_DATABASE
+            );
             const nextJson = JSON.stringify(nextDb);
             if (nextJson === lastDbJsonRef.current) return prev;
             lastDbJsonRef.current = nextJson;
@@ -374,6 +427,21 @@ export default function App() {
 
     const handleWindowFocus = () => {
       hydrateFromLatestStorage();
+      void pullSharedCloudState().then((shared) => {
+        if (shared.ok && shared.data) {
+          setDb((prev) => {
+            const merged = sanitizeSmartBuildDatabase(
+              mergeSmartBuildDatabases(prev, shared.data!),
+              INITIAL_DATABASE
+            );
+            const nextJson = JSON.stringify(merged);
+            if (nextJson === lastDbJsonRef.current) return prev;
+            isPullingFromExternalRef.current = true;
+            lastDbJsonRef.current = nextJson;
+            return merged;
+          });
+        }
+      });
     };
 
     window.addEventListener('storage', handleStorageEvent);
@@ -403,64 +471,84 @@ export default function App() {
     isSyncingRef.current = true;
     setIsSyncingDevices(true);
     setJustSyncedDevices(false);
-    setSyncToastMessage('Menyinkronkan seluruh 18 tabel data di HP & Komputer...');
+    setSyncToastMessage('Menyinkronkan seluruh 27 tabel data antar perangkat (HP & Komputer)...');
 
     try {
-      // 1. Instant Local & Cross-Tab Synchronization (< 10ms)
+      let currentMerged = db;
+
+      // 1. Instant Local & Cross-Tab Synchronization
       try {
         const latestLocal = localStorage.getItem(STORAGE_KEY);
-        let mergedDb = db;
         if (latestLocal && latestLocal !== lastDbJsonRef.current) {
           const parsedLocal = JSON.parse(latestLocal) as Partial<SmartBuildDatabase>;
-          mergedDb = sanitizeSmartBuildDatabase({ ...db, ...parsedLocal }, INITIAL_DATABASE);
-          const mergedJson = JSON.stringify(mergedDb);
-          if (mergedJson !== lastDbJsonRef.current) {
-            isPullingFromExternalRef.current = true;
-            lastDbJsonRef.current = mergedJson;
-            setDb(mergedDb);
-          }
-        }
-        const serialized = JSON.stringify(mergedDb);
-        lastDbJsonRef.current = serialized;
-        localStorage.setItem(STORAGE_KEY, serialized);
-
-        if (typeof BroadcastChannel !== 'undefined') {
-          const channel = new BroadcastChannel('smartbuild_cross_device_sync_v1');
-          channel.postMessage({ type: 'FORCE_SYNC', timestamp: Date.now() });
-          channel.close();
+          currentMerged = sanitizeSmartBuildDatabase(
+            mergeSmartBuildDatabases(currentMerged, parsedLocal),
+            INITIAL_DATABASE
+          );
         }
       } catch {
         // ignore storage errors
       }
 
-      // 2. Non-blocking Cloud Google Apps Script Sync with fast 480ms UI completion guarantee
+      // 2. Pull from Shared Server Cloud State & Apps Script, Merge, then Push
       const hasValidGasUrl = isValidAppsScriptUrl(appsScriptConfig.webAppUrl);
-      if (hasValidGasUrl) {
-        const cloudTask = (async () => {
-          const pushRes = await syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, db);
+      const syncPromise = (async () => {
+        const shared = await pullSharedCloudState();
+        if (shared.ok && shared.data) {
+          currentMerged = sanitizeSmartBuildDatabase(
+            mergeSmartBuildDatabases(currentMerged, shared.data),
+            INITIAL_DATABASE
+          );
+        }
+
+        if (hasValidGasUrl) {
+          const pullRes = await pullDatabaseFromAppsScript(appsScriptConfig.webAppUrl);
+          if (pullRes.ok && pullRes.data) {
+            currentMerged = sanitizeSmartBuildDatabase(
+              mergeSmartBuildDatabases(currentMerged, pullRes.data),
+              INITIAL_DATABASE
+            );
+          }
+        }
+
+        const serialized = JSON.stringify(currentMerged);
+        if (serialized !== lastDbJsonRef.current) {
+          isPullingFromExternalRef.current = true;
+          lastDbJsonRef.current = serialized;
+          setDb(currentMerged);
+        }
+        try {
+          localStorage.setItem(STORAGE_KEY, serialized);
+        } catch {
+          // ignore
+        }
+
+        await pushSharedCloudState(currentMerged, appsScriptConfig.webAppUrl);
+
+        if (hasValidGasUrl) {
+          const pushRes = await syncDatabaseToAppsScript(appsScriptConfig.webAppUrl, currentMerged);
           setAppsScriptConfig((prev) => ({
             ...prev,
             autoSync: true,
-            connectionStatus: 'connected',
+            connectionStatus: pushRes.ok ? 'connected' : prev.connectionStatus,
             lastSyncedAt: pushRes.timestamp || new Date().toISOString(),
             lastMessage:
+              pushRes.message ||
               'Sinkronisasi Otomatis HP & Komputer berhasil dijalankan ke Database Cloud SmartBuild.',
           }));
-        })();
+        } else {
+          setAppsScriptConfig((prev) => ({
+            ...prev,
+            autoSync: true,
+            lastSyncedAt: new Date().toISOString(),
+          }));
+        }
+      })();
 
-        // Wait at most 480ms for UI spinner so mobile/HP sync always feels fast, smooth, and never hangs
-        await Promise.race([
-          cloudTask,
-          new Promise<void>((resolve) => window.setTimeout(resolve, 480)),
-        ]);
-      } else {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 320));
-        setAppsScriptConfig((prev) => ({
-          ...prev,
-          autoSync: true,
-          lastSyncedAt: new Date().toISOString(),
-        }));
-      }
+      await Promise.race([
+        syncPromise,
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+      ]);
 
       const timeNow = new Date().toLocaleTimeString('id-ID', {
         hour: '2-digit',
@@ -470,7 +558,7 @@ export default function App() {
       setLastCrossDeviceSyncTime(timeNow);
       setJustSyncedDevices(true);
       setSyncToastMessage(
-        `Semua data di HP dan di Komputer berhasil tersinkron otomatis (${timeNow} WIB).`
+        `Semua data di HP dan di Komputer (termasuk klien luar kota) berhasil tersinkron otomatis (${timeNow} WIB).`
       );
 
       if (syncToastTimerRef.current) {
@@ -886,12 +974,23 @@ export default function App() {
   };
 
   const handleSendContractForApproval = (contractId: string) => {
-    setDb((prev) => ({
-      ...prev,
-      contracts: prev.contracts.map((c) =>
-        c.id === contractId ? { ...c, status: 'Menunggu persetujuan' } : c
-      ),
-    }));
+    setDb((prev) => {
+      const targetContract = prev.contracts.find((c) => c.id === contractId);
+      const { nextLogs, nextNotifs } = appendLogAndNotif(
+        prev,
+        'SEND_CONTRACT_FOR_APPROVAL',
+        'Kontrak Digital',
+        `Mengirimkan kontrak digital ${targetContract?.contractNumber || contractId} untuk persetujuan para pihak.`
+      );
+      return {
+        ...prev,
+        contracts: prev.contracts.map((c) =>
+          c.id === contractId ? { ...c, status: 'Menunggu persetujuan' } : c
+        ),
+        activity_logs: nextLogs,
+        notifications: nextNotifs,
+      };
+    });
   };
 
   const handleApproveContract = (contractId: string, partyRole: 'client' | 'contractor') => {
@@ -1264,6 +1363,167 @@ export default function App() {
     });
   };
 
+  // Synchronize backend payment events (Xendit Mode Tes / Midtrans Snap, Escrow Custody, Release Request, Payout) into frontend DB + Audit Log + Google Sheets
+  const handleBackendPaymentSyncEvent = (event: BackendPaymentSyncEvent) => {
+    setDb((prev) => {
+      const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      const evtType = event.eventType || 'PAYMENT_CONFIRMED';
+      const orderRef = event.orderId || generateUniqueId('ord');
+      const gatewayLabel = event.paymentMethod || 'XENDIT_TEST_MODE';
+      const msId = event.milestoneId || `ms-${event.projectId}-1`;
+      const msName = event.milestoneName || 'Setoran Dana Escrow Proyek';
+
+      const { nextLogs, nextNotifs } = appendLogAndNotif(
+        prev,
+        `BACKEND_${evtType}`,
+        'Escrow Smart Contract',
+        event.summary,
+        evtType === 'PAYOUT_COMPLETED' || evtType === 'PAYMENT_CONFIRMED'
+          ? 'Pembayaran berhasil'
+          : undefined,
+        `${gatewayLabel} — ${msName}`
+      );
+
+      let nextTransactions = [...prev.transactions];
+      let nextPayments = [...prev.payments];
+      let nextSchedules = [...prev.payment_schedules];
+      let nextSmartContracts = [...prev.smart_contracts];
+
+      if (evtType === 'PAYMENT_CONFIRMED') {
+        const txRecordId = `trx-${orderRef}`;
+        if (!nextTransactions.some((t) => t.id === txRecordId || t.txHash === orderRef)) {
+          nextTransactions = [
+            {
+              id: txRecordId,
+              date: nowStr,
+              projectId: event.projectId,
+              projectName: event.projectName,
+              milestoneName: msName,
+              sender: event.actorName || 'Pemilik Proyek',
+              receiver: `Escrow Smart Contract (${gatewayLabel})`,
+              nominal: event.amount,
+              paymentMethod: 'Setoran Escrow Smart Contract',
+              status: 'Berhasil',
+              txHash: orderRef,
+              isDemo: false,
+            },
+            ...nextTransactions,
+          ];
+        }
+
+        nextSmartContracts = nextSmartContracts.map((sc) => {
+          if (sc.projectId !== event.projectId) return sc;
+          const nextDeposited = (sc.escrowTotalDeposited || 0) + event.amount;
+          const nextLocked = (sc.escrowLockedBalance || 0) + event.amount;
+          return {
+            ...sc,
+            lastTxHash: orderRef,
+            escrowTotalDeposited: nextDeposited,
+            escrowLockedBalance: nextLocked,
+            executionLogs: [
+              {
+                id: generateUniqueId('scl'),
+                timestamp: nowStr,
+                event: `EscrowDepositConfirmed(${orderRef}, Rp${event.amount})`,
+                txHash: orderRef,
+                status: 'SIMULATED_SUCCESS' as const,
+                details: event.summary,
+              },
+              ...sc.executionLogs,
+            ],
+          };
+        });
+      } else if (evtType === 'PAYOUT_COMPLETED') {
+        const payId = `pay-${orderRef}`;
+        const contractor =
+          prev.users.find((u) => u.role === 'contractor') || prev.users[0];
+        if (!nextPayments.some((p) => p.id === payId)) {
+          nextPayments = [
+            {
+              id: payId,
+              scheduleId: `pay-sch-${msId}`,
+              projectId: event.projectId,
+              projectName: event.projectName,
+              termName: msName,
+              amount: event.amount,
+              status: 'Berhasil',
+              processedAt: nowStr,
+              proofNumber: orderRef,
+            },
+            ...nextPayments,
+          ];
+        }
+
+        const payoutTxId = `trx-payout-${orderRef}`;
+        if (!nextTransactions.some((t) => t.id === payoutTxId)) {
+          nextTransactions = [
+            {
+              id: payoutTxId,
+              date: nowStr,
+              projectId: event.projectId,
+              projectName: event.projectName,
+              milestoneName: `${msName} (Payout Kontraktor)`,
+              sender: `Escrow Smart Contract (${gatewayLabel})`,
+              receiver: `${contractor?.organizationName || 'Muhajirin Kasim Konstruksi'} (${contractor?.bankName || 'Bank Mandiri'} ${contractor?.bankAccountNumber || '1480025086508'})`,
+              nominal: event.amount,
+              paymentMethod: 'Pencairan Smart Contract Escrow',
+              status: 'Berhasil',
+              txHash: orderRef,
+              isDemo: false,
+            },
+            ...nextTransactions,
+          ];
+        }
+
+        nextSchedules = nextSchedules.map((s) =>
+          s.milestoneId === msId
+            ? {
+                ...s,
+                status: 'Berhasil',
+                paidAt: nowStr,
+                txHash: orderRef,
+                proofRef: orderRef,
+                approvedByClient: true,
+              }
+            : s
+        );
+
+        nextSmartContracts = nextSmartContracts.map((sc) => {
+          if (sc.projectId !== event.projectId) return sc;
+          return {
+            ...sc,
+            lastTxHash: orderRef,
+            escrowLockedBalance: Math.max(0, (sc.escrowLockedBalance || 0) - event.amount),
+            escrowReleasedAmount: (sc.escrowReleasedAmount || 0) + event.amount,
+            executionLogs: [
+              {
+                id: generateUniqueId('scl'),
+                timestamp: nowStr,
+                event: `PayoutDisbursed(${orderRef}, Rp${event.amount})`,
+                txHash: orderRef,
+                status: 'SIMULATED_SUCCESS' as const,
+                details: event.summary,
+              },
+              ...sc.executionLogs,
+            ],
+          };
+        });
+      }
+
+      return {
+        ...prev,
+        transactions: nextTransactions,
+        payments: nextPayments,
+        payment_schedules: nextSchedules,
+        smart_contracts: nextSmartContracts,
+        activity_logs: nextLogs,
+        notifications: nextNotifs,
+      };
+    });
+
+    showAutoSyncToast(`${event.summary} (Tersinkron ke Audit Log & Database Cloud)`);
+  };
+
   // Tidak membuat transfer simulasi palsu; arahkan pengguna ke modul Escrow Release Request & Payout backend.
   const handleExecuteSimulatedPayment = (_scheduleId: string) => {
     setActiveMenu('escrow');
@@ -1298,6 +1558,19 @@ export default function App() {
               : `Sinkron Otomatis HP & PC (${lastCrossDeviceSyncTime})`
           }
           onLogin={(user) => {
+            setDb((prev) => {
+              const { nextLogs, nextNotifs } = appendLogAndNotif(
+                prev,
+                'USER_LOGIN',
+                'Autentikasi & Sesi',
+                `Pengguna ${user.name} (${getRoleLabel(user.role)}) berhasil masuk ke sistem SmartBuild.`
+              );
+              return {
+                ...prev,
+                activity_logs: nextLogs,
+                notifications: nextNotifs,
+              };
+            });
             triggerLoadingAnimation(
               `Menyiapkan Ruang Kerja ${user.name}...`,
               'Menyinkronkan Model BIM 3D, Ledger Smart Contract & Keamanan MFA + PIN',
@@ -1313,31 +1586,41 @@ export default function App() {
               status: 'Aktif',
               createdAt: new Date().toISOString().split('T')[0],
             };
-            setDb((prev) => ({
-              ...prev,
-              users: [...prev.users, createdUser],
-              organizations:
-                newOrgName &&
-                !prev.organizations.some((o) => o.id === createdUser.organizationId)
-                  ? [
-                      ...prev.organizations,
-                      {
-                        id: createdUser.organizationId,
-                        name: newOrgName,
-                        type:
-                          createdUser.role === 'client'
-                            ? 'Owner / Client'
-                            : createdUser.role === 'contractor'
-                            ? 'Kontraktor Utama'
-                            : 'Konsultan Pengawas',
-                        npwp: '09.876.543.2-100.000',
-                        address: 'Indonesia',
-                        phone: createdUser.phone,
-                        verified: true,
-                      },
-                    ]
-                  : prev.organizations,
-            }));
+            setDb((prev) => {
+              const { nextLogs, nextNotifs } = appendLogAndNotif(
+                prev,
+                'USER_REGISTER',
+                'Autentikasi & Sesi',
+                `Mendaftarkan akun pengguna baru "${createdUser.name}" (${getRoleLabel(createdUser.role)}).`
+              );
+              return {
+                ...prev,
+                users: [...prev.users, createdUser],
+                organizations:
+                  newOrgName &&
+                  !prev.organizations.some((o) => o.id === createdUser.organizationId)
+                    ? [
+                        ...prev.organizations,
+                        {
+                          id: createdUser.organizationId,
+                          name: newOrgName,
+                          type:
+                            createdUser.role === 'client'
+                              ? 'Owner / Client'
+                              : createdUser.role === 'contractor'
+                              ? 'Kontraktor Utama'
+                              : 'Konsultan Pengawas',
+                          npwp: '09.876.543.2-100.000',
+                          address: 'Indonesia',
+                          phone: createdUser.phone,
+                          verified: true,
+                        },
+                      ]
+                    : prev.organizations,
+                activity_logs: nextLogs,
+                notifications: nextNotifs,
+              };
+            });
             triggerLoadingAnimation(
               `Mendaftarkan Akun ${createdUser.name}...`,
               'Menginisialisasi akses proyek & kontrak digital',
@@ -1794,12 +2077,22 @@ export default function App() {
             <BimViewerView
               db={db}
               onUpdateBimModel={(updatedModel: BimModel) => {
-                setDb((prev) => ({
-                  ...prev,
-                  bim_models: prev.bim_models.map((m) =>
-                    m.id === updatedModel.id ? updatedModel : m
-                  ),
-                }));
+                setDb((prev) => {
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    'UPDATE_BIM_MODEL',
+                    'BIM Viewer',
+                    `Memperbarui parameter & metadata BIM 3D "${updatedModel.modelName}" (${updatedModel.version}).`
+                  );
+                  return {
+                    ...prev,
+                    bim_models: prev.bim_models.map((m) =>
+                      m.id === updatedModel.id ? updatedModel : m
+                    ),
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
               }}
             />
           )}
@@ -1819,6 +2112,7 @@ export default function App() {
               hasActiveDisputes={hasActiveDisputes}
               onNavigateToProjects={() => setActiveMenu('projects')}
               onSwitchToCitra={() => handleRoleSwitch('usr-client')}
+              onSyncBackendPaymentEvent={handleBackendPaymentSyncEvent}
             />
           )}
 
@@ -1827,6 +2121,21 @@ export default function App() {
               db={db}
               currentUser={currentUser}
               onActiveDisputeChange={setHasActiveDisputes}
+              onRecordActivityLog={(action, moduleName, details) => {
+                setDb((prev) => {
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    action,
+                    moduleName,
+                    details
+                  );
+                  return {
+                    ...prev,
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
+              }}
             />
           )}
 
@@ -1837,19 +2146,35 @@ export default function App() {
               onExecuteSimulatedPayment={handleExecuteSimulatedPayment}
               onOpenEscrowMenu={() => setActiveMenu('escrow')}
               onUpdateSmartContractConfig={(updatedSc: SmartContractConfig) => {
-                setDb((prev) => ({
-                  ...prev,
-                  smart_contracts: prev.smart_contracts.map((s) =>
-                    s.id === updatedSc.id ? updatedSc : s
-                  ),
-                }));
+                setDb((prev) => {
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    'UPDATE_SMART_CONTRACT_CONFIG',
+                    'Pembayaran',
+                    `Memperbarui konfigurasi Smart Contract "${updatedSc.contractAddress}" untuk proyek ${updatedSc.projectName}.`
+                  );
+                  return {
+                    ...prev,
+                    smart_contracts: prev.smart_contracts.map((s) =>
+                      s.id === updatedSc.id ? updatedSc : s
+                    ),
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
               }}
             />
           )}
 
           {activeMenu === 'transactions' && <TransactionsView db={db} />}
 
-          {activeMenu === 'audit' && <AuditTrailProtectedView db={db} />}
+          {activeMenu === 'audit' && (
+            <AuditTrailProtectedView
+              db={db}
+              currentUser={currentUser}
+              onManualSyncRefresh={() => void handleInstantCrossDeviceSync()}
+            />
+          )}
 
           {activeMenu === 'mfa' && (
             <MfaAndPinSecurityView
@@ -1892,23 +2217,43 @@ export default function App() {
               isOwnerUnlocked={isOwnerUsersUnlocked}
               onSetOwnerUnlocked={setIsOwnerUsersUnlocked}
               onAddUser={(newUser) => {
-                setDb((prev) => ({
-                  ...prev,
-                  users: [
-                    ...prev.users,
-                    {
-                      ...newUser,
-                      id: generateUniqueId('usr'),
-                      createdAt: new Date().toISOString().split('T')[0],
-                    },
-                  ],
-                }));
+                setDb((prev) => {
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    'ADD_USER_ACCOUNT',
+                    'Pengguna',
+                    `Menambahkan akun pengguna baru "${newUser.name}" (${getRoleLabel(newUser.role)}).`
+                  );
+                  return {
+                    ...prev,
+                    users: [
+                      ...prev.users,
+                      {
+                        ...newUser,
+                        id: generateUniqueId('usr'),
+                        createdAt: new Date().toISOString().split('T')[0],
+                      },
+                    ],
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
               }}
               onUpdateUser={(updatedUser, loginAfterSave) => {
-                setDb((prev) => ({
-                  ...prev,
-                  users: prev.users.map((u) => (u.id === updatedUser.id ? updatedUser : u)),
-                }));
+                setDb((prev) => {
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    'UPDATE_USER_CREDENTIALS',
+                    'Pengguna',
+                    `Memperbarui ID Login/Password atau profil pengguna "${updatedUser.name}".`
+                  );
+                  return {
+                    ...prev,
+                    users: prev.users.map((u) => (u.id === updatedUser.id ? updatedUser : u)),
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
                 if (loginAfterSave || currentUser.id === updatedUser.id) {
                   setCurrentUser(updatedUser);
                   if (loginAfterSave) {
@@ -1923,13 +2268,22 @@ export default function App() {
               onDeleteUser={(userId) => {
                 setDb((prev) => {
                   if (prev.users.length <= 1) return prev;
+                  const target = prev.users.find((u) => u.id === userId);
                   const remaining = prev.users.filter((u) => u.id !== userId);
                   if (currentUser.id === userId) {
                     setCurrentUser(remaining[0]);
                   }
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    'DELETE_USER_ACCOUNT',
+                    'Pengguna',
+                    `Menghapus akun pengguna "${target?.name || userId}".`
+                  );
                   return {
                     ...prev,
                     users: remaining,
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
                   };
                 });
               }}
@@ -1957,32 +2311,65 @@ export default function App() {
               appsScriptConfig={appsScriptConfig}
               isOwnerUnlocked={isOwnerSettingsUnlocked}
               onSetOwnerUnlocked={setIsOwnerSettingsUnlocked}
-              onUpdateAppsScriptConfig={(nextCfg) => setAppsScriptConfig(nextCfg)}
+              onUpdateAppsScriptConfig={(nextCfg) => {
+                setAppsScriptConfig(nextCfg);
+                if (nextCfg.webAppUrl) {
+                  void pushSharedCloudState(db, nextCfg.webAppUrl);
+                }
+              }}
               onReplaceDatabaseFromCloud={(cloudData) => {
-                setDb((prev) =>
-                  sanitizeSmartBuildDatabase(
-                    {
-                      ...prev,
-                      ...cloudData,
-                    },
+                setDb((prev) => {
+                  const merged = sanitizeSmartBuildDatabase(
+                    mergeSmartBuildDatabases(prev, cloudData),
                     INITIAL_DATABASE
-                  )
-                );
+                  );
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    merged,
+                    'SYNC_APPS_SCRIPT_CLOUD',
+                    'Pengaturan',
+                    `Menyinkronkan 27 tabel database cloud Google Apps Script & Server SmartBuild.`
+                  );
+                  return {
+                    ...merged,
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
               }}
               onUpdateProfile={(updatedUser) => {
                 setCurrentUser(updatedUser);
-                setDb((prev) => ({
-                  ...prev,
-                  users: prev.users.map((u) =>
-                    u.id === updatedUser.id ? updatedUser : u
-                  ),
-                }));
+                setDb((prev) => {
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    'UPDATE_USER_PROFILE',
+                    'Pengaturan',
+                    `Memperbarui profil akun "${updatedUser.name}".`
+                  );
+                  return {
+                    ...prev,
+                    users: prev.users.map((u) =>
+                      u.id === updatedUser.id ? updatedUser : u
+                    ),
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
               }}
               onUpdateSystemSettings={(updatedSys: SystemSettings) => {
-                setDb((prev) => ({
-                  ...prev,
-                  system_settings: updatedSys,
-                }));
+                setDb((prev) => {
+                  const { nextLogs, nextNotifs } = appendLogAndNotif(
+                    prev,
+                    'UPDATE_SYSTEM_SETTINGS',
+                    'Pengaturan',
+                    `Memperbarui konfigurasi adapter BIM & RPC Smart Contract.`
+                  );
+                  return {
+                    ...prev,
+                    system_settings: updatedSys,
+                    activity_logs: nextLogs,
+                    notifications: nextNotifs,
+                  };
+                });
               }}
             />
           )}
