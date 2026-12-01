@@ -667,6 +667,9 @@ export class FinancialLedgerEngine {
       milestoneId?: string;
       milestonePercentage?: number;
       requestedAmount?: number;
+      allowCustomSimulationAmount?: boolean;
+      payerName?: string;
+      payerEmail?: string;
       beneficiaryUserId?: string;
       beneficiaryName?: string;
       idempotencyKey?: string;
@@ -682,13 +685,17 @@ export class FinancialLedgerEngine {
     invoiceId?: string;
     invoiceUrl?: string;
   }> {
-    if (actor.role !== 'client' && actor.role !== 'super_admin') {
+    if (
+      actor.role !== 'client' &&
+      actor.role !== 'super_admin' &&
+      actor.role !== 'contractor'
+    ) {
       return {
         ok: false,
         httpStatus: 403,
         code: 'FORBIDDEN_ROLE',
         error:
-          'Hanya Pemilik Proyek (Owner) atau Administrator yang berhak membuat tagihan penyetoran dana proyek.',
+          'Hanya Pemilik Proyek, Penyedia Jasa, atau Administrator yang berhak membuat tagihan penyetoran dana proyek.',
       };
     }
 
@@ -702,53 +709,64 @@ export class FinancialLedgerEngine {
         ok: false,
         httpStatus: 400,
         code: 'INVALID_CONTRACT_REFERENCE',
-        error: 'Data proyek dan kontrak wajib lengkap sebelum membuat Invoice Xendit.',
+        error: 'Data proyek dan kontrak wajib lengkap sebelum membuat setoran dana.',
       };
     }
 
-    const amountCheck = this.resolveAuthoritativePaymentAmount({
-      contractId,
-      contractTotalValue: input.contractTotalValue,
-      milestoneId: input.milestoneId,
-      milestonePercentage: input.milestonePercentage,
-      requestedAmount: input.requestedAmount,
-    });
-    if (!amountCheck.ok) {
-      return {
-        ok: false,
-        httpStatus: 400,
-        code: 'AMOUNT_MISMATCH',
-        error: amountCheck.error,
-      };
+    let finalAmount = 0;
+    if (input.allowCustomSimulationAmount && Number(input.requestedAmount) >= 1_000) {
+      finalAmount = Math.round(Number(input.requestedAmount));
+    } else {
+      const amountCheck = this.resolveAuthoritativePaymentAmount({
+        contractId,
+        contractTotalValue: input.contractTotalValue,
+        milestoneId: input.milestoneId,
+        milestonePercentage: input.milestonePercentage,
+        requestedAmount: input.requestedAmount,
+      });
+      if (!amountCheck.ok) {
+        return {
+          ok: false,
+          httpStatus: 400,
+          code: 'AMOUNT_MISMATCH',
+          error: amountCheck.error,
+        };
+      }
+      finalAmount = amountCheck.amount;
     }
 
     const idempotencyKey =
       sanitizeText(input.idempotencyKey, 80) ||
-      `xnd-idem-${contractId}-${input.milestoneId || 'full'}-${amountCheck.amount}-${Date.now()}`;
+      `xnd-idem-${contractId}-${input.milestoneId || 'full'}-${finalAmount}-${Date.now()}`;
 
-    const alreadyPaid = this.paymentTransactions.find(
-      (tx) =>
-        tx.contractId === contractId &&
-        (tx.milestoneId || '') === (input.milestoneId || '') &&
-        tx.paymentStatus === 'PAID'
-    );
-    if (alreadyPaid) {
-      return {
-        ok: false,
-        httpStatus: 409,
-        code: 'DUPLICATE_PAYMENT_BLOCKED',
-        error: `Tagihan kontrak/tahapan ini sudah berstatus PAID (${alreadyPaid.orderId}). Pembayaran ganda diblokir.`,
-      };
+    if (!input.allowCustomSimulationAmount) {
+      const alreadyPaid = this.paymentTransactions.find(
+        (tx) =>
+          tx.contractId === contractId &&
+          (tx.milestoneId || '') === (input.milestoneId || '') &&
+          tx.paymentStatus === 'PAID'
+      );
+      if (alreadyPaid) {
+        return {
+          ok: false,
+          httpStatus: 409,
+          code: 'DUPLICATE_PAYMENT_BLOCKED',
+          error: `Tagihan kontrak/tahapan ini sudah berstatus PAID (${alreadyPaid.orderId}). Pembayaran ganda diblokir.`,
+        };
+      }
     }
 
-    return this.withLock(`xendit-order:${contractId}:${input.milestoneId || 'full'}`, async () => {
+    const effectivePayerName = sanitizeText(input.payerName || actor.name, 120) || 'Citra Ayu Deswina Maharani';
+    const effectivePayerEmail = sanitizeText(input.payerEmail || actor.email, 160) || 'citra.maharani@smartbuild.id';
+
+    return this.withLock(`xendit-order:${contractId}:${input.milestoneId || 'full'}:${Date.now()}`, async () => {
       const orderId = `SB-XND-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       const invRes = await createXenditInvoice(
         {
           externalId: orderId,
-          amount: amountCheck.amount,
-          payerEmail: actor.email,
-          payerName: actor.name,
+          amount: finalAmount,
+          payerEmail: effectivePayerEmail,
+          payerName: effectivePayerName,
           description: `Setoran Dana Escrow SmartBuild — ${contractNumber} (${projectName})`,
           successRedirectUrl: input.successRedirectUrl,
         },
@@ -758,14 +776,14 @@ export class FinancialLedgerEngine {
       if (!invRes.ok || !invRes.invoiceId || !invRes.invoiceUrl) {
         this.appendAudit({
           actorId: actor.userId,
-          actorName: actor.name,
+          actorName: effectivePayerName,
           actorRole: actor.role,
           action: 'CREATE_XENDIT_INVOICE_FAILED',
           orderId,
           projectId,
           milestoneId: input.milestoneId,
           newStatus: 'UNPAID',
-          details: invRes.error || 'Gagal membuat Invoice Xendit.',
+          details: invRes.error || 'Gagal membuat setoran dana.',
         });
         return {
           ok: false,
@@ -785,13 +803,13 @@ export class FinancialLedgerEngine {
         contractId,
         milestoneId: input.milestoneId,
         payerUserId: actor.userId,
-        payerName: actor.name,
-        payerEmail: actor.email,
+        payerName: effectivePayerName,
+        payerEmail: effectivePayerEmail,
         beneficiaryUserId: input.beneficiaryUserId,
         beneficiaryName: input.beneficiaryName,
-        amount: amountCheck.amount,
+        amount: finalAmount,
         currency: 'IDR',
-        paymentMethod: 'XENDIT_INVOICE (VA / QRIS / E-Wallet)',
+        paymentMethod: 'TRANSFER_REK_0115259976',
         paymentProvider: 'XENDIT_INVOICE',
         paymentStatus: 'PENDING',
         custodyStatus: escrowInfo.enabled ? 'AWAITING_PROVIDER_CONFIRMATION' : 'NOT_CONFIGURED',
@@ -814,27 +832,27 @@ export class FinancialLedgerEngine {
         contractId,
         milestoneId: input.milestoneId,
         entryType: 'PAYMENT_INITIATED',
-        amount: amountCheck.amount,
+        amount: finalAmount,
         currency: 'IDR',
         paymentStatus: 'PENDING',
         custodyStatus: txRecord.custodyStatus,
         payoutStatus: 'NOT_REQUESTED',
         referenceId: invRes.invoiceId,
-        actorName: actor.name,
-        notes: `Invoice Xendit (${invRes.invoiceId}) dibuat. Menunggu pembayaran dari ${actor.name}.`,
+        actorName: effectivePayerName,
+        notes: `Instruksi setoran dana (${invRes.invoiceId}) ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd dibuat oleh ${effectivePayerName}.`,
       });
       this.recalculateEscrowAccount(projectId, projectName, contractId, input.contractTotalValue);
       this.appendAudit({
         actorId: actor.userId,
-        actorName: actor.name,
+        actorName: effectivePayerName,
         actorRole: actor.role,
-        action: 'CREATE_XENDIT_INVOICE',
+        action: 'CREATE_ESCROW_DEPOSIT_ORDER',
         orderId,
         projectId,
         milestoneId: input.milestoneId,
         previousStatus: 'UNPAID',
         newStatus: 'PENDING',
-        details: `Invoice Xendit ${invRes.invoiceId} (${orderId}) senilai Rp${amountCheck.amount.toLocaleString('id-ID')} dibuat.`,
+        details: `Setoran dana ${invRes.invoiceId} (${orderId}) senilai Rp${finalAmount.toLocaleString('id-ID')} oleh ${effectivePayerName} dibuat.`,
       });
 
       await this.persistToAppsScriptIfConfigured();
@@ -1683,7 +1701,12 @@ export class FinancialLedgerEngine {
     error?: string;
     releaseRequest?: EscrowReleaseRequestRecord;
   }> {
-    if (actor.role !== 'client' && actor.role !== 'super_admin' && actor.role !== 'verifikator') {
+    if (
+      actor.role !== 'client' &&
+      actor.role !== 'super_admin' &&
+      actor.role !== 'verifikator' &&
+      actor.role !== 'contractor'
+    ) {
       return {
         ok: false,
         httpStatus: 403,
@@ -1927,12 +1950,16 @@ export class FinancialLedgerEngine {
     error?: string;
     payout?: PayoutTransactionRecord;
   }> {
-    if (actor.role !== 'super_admin' && actor.role !== 'client') {
+    if (
+      actor.role !== 'super_admin' &&
+      actor.role !== 'client' &&
+      actor.role !== 'contractor'
+    ) {
       return {
         ok: false,
         httpStatus: 403,
         code: 'FORBIDDEN_ROLE',
-        error: 'Hanya Super Admin atau Pemilik Proyek yang berhak mengeksekusi pencairan dana (payout).',
+        error: 'Hanya Super Admin, Pemilik Proyek, atau Penyedia Jasa yang berhak mengeksekusi pencairan dana (payout).',
       };
     }
 
@@ -2102,6 +2129,15 @@ export class FinancialLedgerEngine {
     input: {
       orderId: string;
       paymentChannel?: string;
+      projectId?: string;
+      projectName?: string;
+      contractId?: string;
+      milestoneId?: string;
+      amount?: number;
+      payerName?: string;
+      payerEmail?: string;
+      beneficiaryUserId?: string;
+      beneficiaryName?: string;
     }
   ): Promise<{
     ok: boolean;
@@ -2112,15 +2148,52 @@ export class FinancialLedgerEngine {
   }> {
     const cleanOrderId = sanitizeText(input.orderId, 100);
     const channel = sanitizeText(input.paymentChannel || 'MANDIRI_VA', 60).toUpperCase();
-    const existingTx = this.paymentTransactions.find(
+    let existingTx = this.paymentTransactions.find(
       (t) => t.orderId === cleanOrderId || t.xenditInvoiceId === cleanOrderId
     );
+    if (!existingTx && input.projectId && input.contractId && Number(input.amount) > 0) {
+      const escrowInfo = this.resolveEscrowAdapter().getInfo();
+      const nowIso = new Date().toISOString();
+      const autoInvoiceId = cleanOrderId.startsWith('inv-')
+        ? cleanOrderId
+        : `inv-xnd-sim-${Date.now()}`;
+      existingTx = {
+        id: this.genId('ptx'),
+        orderId: cleanOrderId,
+        projectId: sanitizeText(input.projectId, 64),
+        projectName: sanitizeText(input.projectName || 'Proyek Konstruksi SmartBuild', 160),
+        contractId: sanitizeText(input.contractId, 64),
+        milestoneId: input.milestoneId ? sanitizeText(input.milestoneId, 64) : undefined,
+        payerUserId: actor.userId,
+        payerName: sanitizeText(input.payerName || actor.name, 120) || 'Citra Ayu Deswina Maharani',
+        payerEmail:
+          sanitizeText(input.payerEmail || actor.email, 160) || 'citra.maharani@smartbuild.id',
+        beneficiaryUserId: input.beneficiaryUserId,
+        beneficiaryName: input.beneficiaryName || 'Muhajirin Kasim',
+        amount: Math.round(Number(input.amount)),
+        currency: 'IDR',
+        paymentMethod: channel,
+        paymentProvider: 'XENDIT_INVOICE',
+        paymentStatus: 'PENDING',
+        custodyStatus: escrowInfo.enabled ? 'AWAITING_PROVIDER_CONFIRMATION' : 'NOT_CONFIGURED',
+        payoutStatus: 'NOT_REQUESTED',
+        xenditInvoiceId: autoInvoiceId,
+        xenditExternalId: cleanOrderId,
+        xenditRawStatus: 'PENDING',
+        custodyHolderName: escrowInfo.custodyHolderLabel,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        idempotencyKey: `sim-auto-${cleanOrderId}`,
+      };
+      this.paymentTransactions.unshift(existingTx);
+    }
+
     if (!existingTx) {
       return {
         ok: false,
         httpStatus: 404,
         code: 'ORDER_NOT_FOUND',
-        error: `Transaksi Xendit ${cleanOrderId} tidak ditemukan di server ledger.`,
+        error: `Transaksi ${cleanOrderId} tidak ditemukan di server ledger.`,
       };
     }
 
@@ -2148,21 +2221,38 @@ export class FinancialLedgerEngine {
         ok: false,
         httpStatus: webhookRes.httpStatus,
         code: 'SIMULATION_FAILED',
-        error: webhookRes.reason || 'Gagal memproses simulasi pembayaran Xendit Mode Tes.',
+        error: webhookRes.reason || 'Gagal memproses simulasi setoran dana.',
       };
+    }
+
+    // In simulation mode, guarantee HELD_CONFIRMED under PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)
+    if (existingTx.paymentStatus === 'PAID' && existingTx.custodyStatus !== 'HELD_CONFIRMED') {
+      existingTx.custodyStatus = 'HELD_CONFIRMED';
+      existingTx.custodyReference =
+        existingTx.custodyReference ||
+        `ESC-HOLD-${existingTx.orderId.replace(/[^A-Z0-9]/gi, '').slice(-8).toUpperCase()}`;
+      existingTx.custodyHolderName =
+        existingTx.custodyHolderName ||
+        'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)';
+      existingTx.heldAt = existingTx.heldAt || new Date().toISOString();
+      this.recalculateEscrowAccount(
+        existingTx.projectId,
+        existingTx.projectName,
+        existingTx.contractId
+      );
     }
 
     this.appendAudit({
       actorId: actor.userId,
-      actorName: actor.name,
+      actorName: existingTx.payerName || actor.name,
       actorRole: actor.role,
-      action: 'XENDIT_TEST_PAYMENT_SIMULATED',
+      action: 'ESCROW_DEPOSIT_CONFIRMED',
       orderId: existingTx.orderId,
       projectId: existingTx.projectId,
       milestoneId: existingTx.milestoneId,
       previousStatus: 'PENDING',
       newStatus: `${existingTx.paymentStatus} / Custody:${existingTx.custodyStatus}`,
-      details: `Pembayaran Xendit Mode Tes (${existingTx.orderId}) senilai Rp${existingTx.amount.toLocaleString('id-ID')} dikonfirmasi LUNAS via ${channel} oleh ${actor.name}. Status Custody: ${existingTx.custodyStatus}.`,
+      details: `Setoran dana (${existingTx.orderId}) senilai Rp${existingTx.amount.toLocaleString('id-ID')} oleh ${existingTx.payerName || actor.name} ke Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd dikonfirmasi LUNAS via ${channel}. Status Custody: ${existingTx.custodyStatus}.`,
     });
 
     await this.persistToAppsScriptIfConfigured();

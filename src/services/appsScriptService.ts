@@ -1,4 +1,8 @@
-import { SmartBuildDatabase } from '../types/smartbuild';
+import { SmartBuildDatabase, ServerFinancialLedgerState } from '../types/smartbuild';
+import {
+  getLocalFinancialLedgerState,
+  hydrateLocalFinancialLedgerFromCloud,
+} from './paymentApiService';
 
 export interface AppsScriptConfig {
   webAppUrl: string;
@@ -420,8 +424,12 @@ export async function pullSharedCloudState(): Promise<{
         updatedAt?: string;
         webAppUrl?: string;
         database?: Partial<SmartBuildDatabase> | null;
+        ledger?: Partial<ServerFinancialLedgerState> | null;
       };
       if (json && json.ok) {
+        if (json.ledger) {
+          hydrateLocalFinancialLedgerFromCloud(json.ledger);
+        }
         return {
           ok: true,
           version: json.version,
@@ -651,6 +659,7 @@ export async function syncDatabaseToAppsScript(
 ): Promise<{ ok: boolean; message: string; timestamp?: string }> {
   const nowIso = new Date().toISOString();
   const compactDb = prepareDatabaseForCloudSync(database);
+  const clientLedger = getLocalFinancialLedgerState();
   saveCloudMirrorSnapshot(compactDb);
 
   // Always sync to our shared backend state first so remote clients (e.g. Kalimantan) receive updates in real time
@@ -666,7 +675,7 @@ export async function syncDatabaseToAppsScript(
 
   const cleanUrl = webAppUrl.trim();
 
-  // Attempt 1: Server-side proxy POST with 20s timeout (reliable, no CORS/abort issues)
+  // Attempt 1: Server-side proxy POST with 45s timeout (reliable, no CORS/abort issues)
   try {
     const proxyRes = await fetchWithTimeout(
       '/api/gas/proxy',
@@ -680,6 +689,7 @@ export async function syncDatabaseToAppsScript(
           payload: {
             action: 'SYNC_DATABASE',
             database: compactDb,
+            ledger: clientLedger,
             timestamp: nowIso,
           },
         }),
@@ -714,6 +724,7 @@ export async function syncDatabaseToAppsScript(
   const bodyPayload = JSON.stringify({
     action: 'SYNC_DATABASE',
     database: compactDb,
+    ledger: clientLedger,
     timestamp: nowIso,
   });
 
@@ -791,11 +802,13 @@ export async function pullDatabaseFromAppsScript(
 
       if (proxyJson?.ok && proxyJson.data && typeof proxyJson.data === 'object') {
         const gasData = proxyJson.data;
+        hydrateLocalFinancialLedgerFromCloud(gasData);
         const hasGasRows =
           (Array.isArray(gasData.projects) && gasData.projects.length > 0) ||
           (Array.isArray(gasData.users) && gasData.users.length > 0) ||
           (Array.isArray(gasData.activity_logs) && gasData.activity_logs.length > 0) ||
-          (Array.isArray(gasData.contracts) && gasData.contracts.length > 0);
+          (Array.isArray(gasData.contracts) && gasData.contracts.length > 0) ||
+          (Array.isArray(gasData.payment_transactions) && gasData.payment_transactions.length > 0);
         if (hasGasRows) {
           combinedData = combinedData
             ? (mergeSmartBuildDatabases(
@@ -821,6 +834,7 @@ export async function pullDatabaseFromAppsScript(
           const text = await response.text();
           const json = JSON.parse(text);
           if (json && json.ok && json.data) {
+            hydrateLocalFinancialLedgerFromCloud(json.data);
             combinedData = combinedData
               ? (mergeSmartBuildDatabases(
                   combinedData as SmartBuildDatabase,

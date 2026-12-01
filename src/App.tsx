@@ -1522,6 +1522,7 @@ export default function App() {
   const handleBackendPaymentSyncEvent = (event: BackendPaymentSyncEvent) => {
     setDb((prev) => {
       const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      const todayDate = new Date().toISOString().slice(0, 10);
       const evtType = event.eventType || 'PAYMENT_CONFIRMED';
       const orderRef = event.orderId || generateUniqueId('ord');
       const gatewayLabel =
@@ -1541,10 +1542,94 @@ export default function App() {
         `${gatewayLabel} — ${msName}`
       );
 
+      let nextProjects = [...prev.projects];
+      let nextContracts = [...prev.contracts];
+      let nextMilestones = [...prev.contract_milestones];
       let nextTransactions = [...prev.transactions];
       let nextPayments = [...prev.payments];
       let nextSchedules = [...prev.payment_schedules];
       let nextSmartContracts = [...prev.smart_contracts];
+
+      // Auto-create project & contract if deposit was made in quick simulation mode when no contract existed
+      if (!nextProjects.some((p) => p.id === event.projectId)) {
+        nextProjects = [
+          {
+            id: event.projectId,
+            code: `PRJ-${event.projectId.slice(-4).toUpperCase()}`,
+            name: event.projectName || 'Proyek Konstruksi SmartBuild',
+            category: 'Residensial',
+            description:
+              'Proyek konstruksi dengan penjaminan dana Pihak Penengah PT. Autosmart Digital Solution (Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd).',
+            location: 'Indonesia',
+            clientId: 'usr-client',
+            clientName: 'Citra Ayu Deswina Maharani',
+            contractorId: 'usr-contractor',
+            contractorName: 'Muhajirin Kasim',
+            verifikatorId: 'usr-verifikator',
+            verifikatorName: 'Ir. Dian Permatasari, MT',
+            contractValue: Math.max(event.amount, 15_000_000),
+            startDate: todayDate,
+            targetEndDate: '2026-12-31',
+            status: 'Dalam pengerjaan',
+            overallProgress: 25,
+            documents: [],
+            photos: [],
+            isDemo: false,
+          },
+          ...nextProjects,
+        ];
+      }
+
+      if (!nextContracts.some((c) => c.id === event.contractId)) {
+        const contractTotal = Math.max(event.amount, 15_000_000);
+        nextContracts = [
+          {
+            id: event.contractId,
+            contractNumber: `KTR/SB/${new Date().getFullYear()}/${event.contractId.slice(-4).toUpperCase()}`,
+            projectId: event.projectId,
+            projectName: event.projectName || 'Proyek Konstruksi SmartBuild',
+            workDescription:
+              'Kontrak Konstruksi & Penampungan Dana Pihak Penengah PT. Autosmart Digital Solution (Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd).',
+            totalValue: contractTotal,
+            durationDays: 180,
+            contractDate: todayDate,
+            paymentTerms: 'Termin bertahap melalui Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd',
+            rightsAndObligations: 'Sesuai standar kontrak konstruksi SmartBuild & PT. Autosmart Digital Solution',
+            cancellationClause: 'Pengembalian sisa dana escrow proporsional berdasarkan progres terverifikasi',
+            disputeResolution: 'Mediasi Pihak Penengah PT. Autosmart Digital Solution',
+            status: 'Aktif',
+            clientApproved: true,
+            contractorApproved: true,
+            revisionHistory: [],
+            isDemo: false,
+          },
+          ...nextContracts,
+        ];
+
+        if (!nextMilestones.some((m) => m.contractId === event.contractId)) {
+          const defaultStages = [
+            { order: 1, name: 'Pekerjaan Persiapan & Pondasi', weight: 20, progress: 100 },
+            { order: 2, name: 'Struktur Utama & Kolom Beton', weight: 30, progress: 100 },
+            { order: 3, name: 'Pekerjaan Dinding, Atap & MEP', weight: 30, progress: 100 },
+            { order: 4, name: 'Finishing & Serah Terima (BAST)', weight: 20, progress: 100 },
+          ];
+          const createdMs = defaultStages.map((st) => ({
+            id: `ms-${event.contractId}-${st.order}`,
+            contractId: event.contractId,
+            projectId: event.projectId,
+            order: st.order,
+            name: st.name,
+            description: `Tahap ${st.order}: ${st.name}`,
+            weightPercentage: st.weight,
+            targetProgress: 100,
+            realizedProgress: st.progress,
+            nominalValue: Math.round((contractTotal * st.weight) / 100),
+            dueDate: '2026-12-31',
+            status: 'Selesai' as const,
+          }));
+          nextMilestones = [...nextMilestones, ...createdMs];
+        }
+      }
 
       if (evtType === 'PAYMENT_CONFIRMED') {
         const txRecordId = `trx-${orderRef}`;
@@ -1556,8 +1641,8 @@ export default function App() {
               projectId: event.projectId,
               projectName: event.projectName,
               milestoneName: msName,
-              sender: event.actorName || 'Pemilik Proyek',
-              receiver: `Escrow Smart Contract (${gatewayLabel})`,
+              sender: event.actorName || 'Citra Ayu Deswina Maharani',
+              receiver: `Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)`,
               nominal: event.amount,
               paymentMethod: 'Setoran Escrow Smart Contract',
               status: 'Berhasil',
@@ -1568,28 +1653,90 @@ export default function App() {
           ];
         }
 
-        nextSmartContracts = nextSmartContracts.map((sc) => {
-          if (sc.projectId !== event.projectId) return sc;
-          const nextDeposited = (sc.escrowTotalDeposited || 0) + event.amount;
-          const nextLocked = (sc.escrowLockedBalance || 0) + event.amount;
-          return {
-            ...sc,
-            lastTxHash: orderRef,
-            escrowTotalDeposited: nextDeposited,
-            escrowLockedBalance: nextLocked,
-            executionLogs: [
-              {
-                id: generateUniqueId('scl'),
-                timestamp: nowStr,
-                event: `EscrowDepositConfirmed(${orderRef}, Rp${event.amount})`,
-                txHash: orderRef,
-                status: 'SIMULATED_SUCCESS' as const,
-                details: event.summary,
-              },
-              ...sc.executionLogs,
-            ],
-          };
-        });
+        const newDepositEntry = {
+          id: `dep-${orderRef}`,
+          projectId: event.projectId,
+          projectName: event.projectName,
+          contractId: event.contractId,
+          depositorName: event.actorName || 'Citra Ayu Deswina Maharani',
+          depositorRole: 'Penyedia Jasa / Penyetor Dana Proyek',
+          amount: event.amount,
+          paymentMethod: gatewayLabel,
+          sourceBank: 'Transfer Bank ke Rekening Pihak Penengah',
+          sourceAccountNumber: '0115259976',
+          escrowVaultAddress: '0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
+          depositDate: nowStr,
+          notes: event.summary,
+          txHash: orderRef,
+          status: 'Terkunci di Escrow' as const,
+        };
+
+        const hasExistingSc = nextSmartContracts.some((sc) => sc.projectId === event.projectId);
+        if (hasExistingSc) {
+          nextSmartContracts = nextSmartContracts.map((sc) => {
+            if (sc.projectId !== event.projectId) return sc;
+            const existingDeps = sc.escrowDeposits || [];
+            const alreadyRecorded = existingDeps.some(
+              (d) => d.txHash === orderRef || d.id === newDepositEntry.id
+            );
+            const nextDeposited = alreadyRecorded
+              ? sc.escrowTotalDeposited || event.amount
+              : (sc.escrowTotalDeposited || 0) + event.amount;
+            const nextLocked = alreadyRecorded
+              ? sc.escrowLockedBalance || event.amount
+              : (sc.escrowLockedBalance || 0) + event.amount;
+            return {
+              ...sc,
+              lastTxHash: orderRef,
+              escrowTotalDeposited: nextDeposited,
+              escrowLockedBalance: nextLocked,
+              escrowDeposits: alreadyRecorded
+                ? existingDeps
+                : [newDepositEntry, ...existingDeps],
+              executionLogs: [
+                {
+                  id: generateUniqueId('scl'),
+                  timestamp: nowStr,
+                  event: `EscrowDepositConfirmed(${orderRef}, Rp${event.amount})`,
+                  txHash: orderRef,
+                  status: 'SIMULATED_SUCCESS' as const,
+                  details: event.summary,
+                },
+                ...(sc.executionLogs || []),
+              ],
+            };
+          });
+        } else {
+          nextSmartContracts = [
+            {
+              id: `sc-${event.projectId}`,
+              projectId: event.projectId,
+              projectName: event.projectName,
+              contractId: event.contractId,
+              contractAddress: '0115259976 (A.N. Ibu Indah Nilasari, S.Pd — PT. Autosmart Digital Solution)',
+              networkName: 'PT. Autosmart Digital Solution — A.N. Ibu Indah Nilasari, S.Pd (No. Rek: 0115259976)',
+              deploymentStatus: 'Active (Pihak Penengah Pengganti Escrow)',
+              autoReleaseOnVerification: true,
+              requireClientCoSign: true,
+              lastTxHash: orderRef,
+              escrowTotalDeposited: event.amount,
+              escrowLockedBalance: event.amount,
+              escrowReleasedAmount: 0,
+              escrowDeposits: [newDepositEntry],
+              executionLogs: [
+                {
+                  id: generateUniqueId('scl'),
+                  timestamp: nowStr,
+                  event: `EscrowDepositConfirmed(${orderRef}, Rp${event.amount})`,
+                  txHash: orderRef,
+                  status: 'SIMULATED_SUCCESS' as const,
+                  details: event.summary,
+                },
+              ],
+            },
+            ...nextSmartContracts,
+          ];
+        }
       } else if (evtType === 'PAYOUT_COMPLETED') {
         const payId = `pay-${orderRef}`;
         const contractor =
@@ -1620,7 +1767,7 @@ export default function App() {
               projectId: event.projectId,
               projectName: event.projectName,
               milestoneName: `${msName} (Payout Kontraktor)`,
-              sender: `Escrow Smart Contract (${gatewayLabel})`,
+              sender: `Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)`,
               receiver: `${contractor?.organizationName || 'Muhajirin Kasim Konstruksi'} (${contractor?.bankName || 'Bank Mandiri'} ${contractor?.bankAccountNumber || '1480025086508'})`,
               nominal: event.amount,
               paymentMethod: 'Pencairan Smart Contract Escrow',
@@ -1661,7 +1808,7 @@ export default function App() {
                 status: 'SIMULATED_SUCCESS' as const,
                 details: event.summary,
               },
-              ...sc.executionLogs,
+              ...(sc.executionLogs || []),
             ],
           };
         });
@@ -1669,6 +1816,9 @@ export default function App() {
 
       return {
         ...prev,
+        projects: nextProjects,
+        contracts: nextContracts,
+        contract_milestones: nextMilestones,
         transactions: nextTransactions,
         payments: nextPayments,
         payment_schedules: nextSchedules,

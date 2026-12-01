@@ -1352,3 +1352,113 @@ test('14. Built-in Xendit Mode Tes works out-of-the-box without external secret 
   );
 });
 
+test('15. Citra Ayu Deswina Maharani deposit simulation succeeds across roles (client/contractor), custom deposit amounts, and stateless serverless calls without session error', async () => {
+  await withEnv(
+    {
+      MIDTRANS_SERVER_KEY: '',
+      MIDTRANS_CLIENT_KEY: '',
+      XENDIT_SECRET_KEY: '',
+      XENDIT_PUBLIC_KEY: '',
+      XENDIT_WEBHOOK_TOKEN: '',
+      ESCROW_PROVIDER_NAME: '',
+      ESCROW_PROVIDER_ENABLED: '',
+      PAYOUT_PROVIDER: '',
+      PAYOUT_PROVIDER_ENABLED: '',
+    },
+    async () => {
+      const engine = new FinancialLedgerEngine();
+
+      // 1. Create deposit invoice without any Authorization header (falls back to Citra Ayu Deswina Maharani actor without 401)
+      const createRes = await handleCreateXenditInvoice(
+        {
+          method: 'POST',
+          headers: {},
+          body: {
+            projectId: 'prj-citra-1',
+            projectName: 'Pembangunan Rumah Citra Ayu Deswina Maharani',
+            contractId: 'ctr-citra-1',
+            contractNumber: 'KTR/SB/2026/001',
+            contractTotalValue: 15000000,
+            requestedAmount: 15000000,
+            allowCustomSimulationAmount: true,
+            payerName: 'Citra Ayu Deswina Maharani',
+            payerEmail: 'citra.maharani@smartbuild.id',
+          },
+        },
+        engine
+      );
+      assert.equal(createRes.status, 200);
+      const createBody = createRes.body as {
+        ok: boolean;
+        orderId: string;
+        transaction: { amount: number; payerName: string };
+      };
+      assert.equal(createBody.ok, true);
+      assert.equal(createBody.transaction.amount, 15000000);
+      assert.equal(createBody.transaction.payerName, 'Citra Ayu Deswina Maharani');
+
+      // 2. Simulate payment confirmation into Rek. 0115259976 A.N. Ibu Indah Nilasari, S.Pd
+      const simRes = await handleSimulateXenditPayment(
+        {
+          method: 'POST',
+          headers: {},
+          body: {
+            orderId: createBody.orderId,
+            paymentChannel: 'REK_0115259976_INDAH_NILASARI',
+            projectId: 'prj-citra-1',
+            projectName: 'Pembangunan Rumah Citra Ayu Deswina Maharani',
+            contractId: 'ctr-citra-1',
+            amount: 15000000,
+            payerName: 'Citra Ayu Deswina Maharani',
+          },
+        },
+        engine
+      );
+      assert.equal(simRes.status, 200);
+      const simBody = simRes.body as {
+        ok: boolean;
+        paymentStatus: string;
+        custodyStatus: string;
+        transaction: { custodyHolderName: string };
+      };
+      assert.equal(simBody.ok, true);
+      assert.equal(simBody.paymentStatus, 'PAID');
+      assert.equal(simBody.custodyStatus, 'HELD_CONFIRMED');
+      assert.ok(simBody.transaction.custodyHolderName.includes('0115259976'));
+
+      // 3. Even if a fresh serverless instance receives simulate-payment for an unknown orderId, it auto-creates & confirms PAID + HELD_CONFIRMED
+      const freshEngine = new FinancialLedgerEngine();
+      const statelessSim = await handleSimulateXenditPayment(
+        {
+          method: 'POST',
+          headers: {},
+          body: {
+            orderId: 'SB-STATELESS-CITRA-15JT',
+            paymentChannel: 'REK_0115259976_INDAH_NILASARI',
+            projectId: 'prj-citra-stateless',
+            projectName: 'Proyek Simulasi Citra',
+            contractId: 'ctr-citra-stateless',
+            amount: 15000000,
+            payerName: 'Citra Ayu Deswina Maharani',
+          },
+        },
+        freshEngine
+      );
+      assert.equal(statelessSim.status, 200);
+      const statelessBody = statelessSim.body as {
+        ok: boolean;
+        paymentStatus: string;
+        custodyStatus: string;
+      };
+      assert.equal(statelessBody.ok, true);
+      assert.equal(statelessBody.paymentStatus, 'PAID');
+      assert.equal(statelessBody.custodyStatus, 'HELD_CONFIRMED');
+
+      const acc = freshEngine.getLedgerState().escrow_accounts[0];
+      assert.equal(acc.totalPaidViaGateway, 15000000);
+      assert.equal(acc.confirmedHeldBalance, 15000000);
+    }
+  );
+});
+
+

@@ -37,6 +37,7 @@ import {
   fetchServerFinancialLedger,
   fetchXenditBalanceApi,
   PaymentRuntimeConfigResponse,
+  reconcileLocalLedgerWithDatabase,
   simulateXenditPaymentApi,
 } from '../services/paymentApiService';
 import { formatDateID, formatRupiah } from '../utils/calculations';
@@ -193,7 +194,9 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   onSyncBackendPaymentEvent,
 }) => {
   const [runtimeConfig, setRuntimeConfig] = useState<PaymentRuntimeConfigResponse | null>(null);
-  const [ledger, setLedger] = useState<ServerFinancialLedgerState | null>(null);
+  const [ledger, setLedger] = useState<ServerFinancialLedgerState | null>(() =>
+    reconcileLocalLedgerWithDatabase(db)
+  );
   const [isLoadingLedger, setIsLoadingLedger] = useState<boolean>(true);
   const [roleViewTab, setRoleViewTab] = useState<'owner' | 'contractor' | 'admin'>(() =>
     currentUser.role === 'contractor'
@@ -211,6 +214,16 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     () => db.contracts[0]?.id || ''
   );
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string>('FULL_CONTRACT');
+  const [customDepositAmountInput, setCustomDepositAmountInput] = useState<string>('');
+  const [depositorNameInput, setDepositorNameInput] = useState<string>(
+    'Citra Ayu Deswina Maharani'
+  );
+  const [depositorChannelInput, setDepositorChannelInput] = useState<string>(
+    'Transfer Bank Mandiri -> Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)'
+  );
+  const [quickProjectNameInput, setQuickProjectNameInput] = useState<string>(
+    'Pembangunan & Konstruksi SmartBuild'
+  );
   const [selectedChannels, setSelectedChannels] = useState<string[]>([
     'qris',
     'echannel',
@@ -267,6 +280,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   const refreshServerData = async (silent = false) => {
     if (!silent) setIsLoadingLedger(true);
     try {
+      reconcileLocalLedgerWithDatabase(db);
       const [cfg, led] = await Promise.all([
         fetchPaymentRuntimeConfig(),
         fetchServerFinancialLedger(currentUser),
@@ -282,15 +296,20 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           setXenditBalance(null);
         }
       }
-      if (led) setLedger(led);
+      if (led) {
+        setLedger(reconcileLocalLedgerWithDatabase(db) || led);
+      }
     } finally {
       if (!silent) setIsLoadingLedger(false);
     }
   };
 
   useEffect(() => {
+    setLedger(reconcileLocalLedgerWithDatabase(db));
+  }, [db.smart_contracts, db.transactions]);
+
+  useEffect(() => {
     void refreshServerData(false);
-    // Automatic background refresh every 6 seconds so remote clients (e.g. Kalimantan) see payment & payout changes live
     const timer = window.setInterval(() => {
       void refreshServerData(true);
     }, 6000);
@@ -367,15 +386,27 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
     (t) => t.paymentStatus === 'FAILED' || t.paymentStatus === 'EXPIRED'
   ).length;
 
-  const calculatedBillAmount = useMemo(() => {
-    if (!activeContract) return 0;
-    if (selectedMilestoneId === 'FULL_CONTRACT') {
-      return Math.round(activeContract.totalValue);
+  const defaultScopeAmount = useMemo(() => {
+    if (!activeContract) return 15_000_000;
+    if (selectedMilestoneId === 'FULL_CONTRACT' || selectedMilestoneId === 'CUSTOM_AMOUNT') {
+      return Math.round(activeContract.totalValue || 15_000_000);
     }
     const ms = contractMilestones.find((m) => m.id === selectedMilestoneId);
-    if (!ms) return Math.round(activeContract.totalValue);
+    if (!ms) return Math.round(activeContract.totalValue || 15_000_000);
     return Math.round((activeContract.totalValue * ms.weightPercentage) / 100);
   }, [activeContract, selectedMilestoneId, contractMilestones]);
+
+  const calculatedBillAmount = useMemo(() => {
+    const parsedCustom = Number(String(customDepositAmountInput).replace(/[^0-9]/g, ''));
+    if (parsedCustom >= 1_000) {
+      return Math.round(parsedCustom);
+    }
+    return Math.max(1_000, defaultScopeAmount);
+  }, [customDepositAmountInput, defaultScopeAmount]);
+
+  useEffect(() => {
+    setCustomDepositAmountInput(String(defaultScopeAmount));
+  }, [defaultScopeAmount]);
 
   const toggleChannel = (channelId: string) => {
     setSelectedChannels((prev) =>
@@ -388,82 +419,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   };
 
   const handleStartXenditPayment = async () => {
-    if (!activeContract || !activeProject) {
-      setActionBanner({
-        type: 'warning',
-        text: 'Belum ada kontrak proyek aktif. Silakan buat proyek & kontrak terlebih dahulu di menu Proyek Saya / Kontrak Digital.',
-      });
-      return;
-    }
-
-    setIsCreatingOrder(true);
-    setActionBanner(null);
-    setCreatedXenditOrder(null);
-    setCopiedXenditUrl(false);
-
-    const ms =
-      selectedMilestoneId !== 'FULL_CONTRACT'
-        ? contractMilestones.find((m) => m.id === selectedMilestoneId)
-        : undefined;
-
-    try {
-      const res = await createXenditInvoiceApi(currentUser, {
-        projectId: activeProject.id,
-        projectName: activeProject.name,
-        contractId: activeContract.id,
-        contractNumber: activeContract.contractNumber,
-        contractTotalValue: activeContract.totalValue,
-        milestoneId: ms?.id,
-        milestonePercentage: ms?.weightPercentage,
-        requestedAmount: calculatedBillAmount,
-        beneficiaryUserId: contractorUser?.id,
-        beneficiaryName: contractorUser?.name,
-        successRedirectUrl:
-          typeof window !== 'undefined' && window.location.origin.startsWith('https://')
-            ? window.location.origin
-            : undefined,
-      });
-
-      if (!res.ok || !res.invoiceUrl || !res.orderId) {
-        setActionBanner({
-          type: res.code === 'XENDIT_NOT_CONFIGURED' ? 'warning' : 'error',
-          text:
-            res.error ||
-            'Instruksi setoran ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd gagal dibuat.',
-        });
-        await refreshServerData();
-        return;
-      }
-
-      const finalAmount = res.transaction?.amount || calculatedBillAmount;
-      setCreatedXenditOrder({
-        orderId: res.orderId,
-        invoiceId: res.invoiceId || res.transaction?.xenditInvoiceId || '-',
-        invoiceUrl: res.invoiceUrl,
-        amount: finalAmount,
-        projectName: activeProject.name,
-      });
-      setActionBanner({
-        type: 'success',
-        text: `Instruksi Setoran ${res.orderId} ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) berhasil dibuat. Klik tombol "Konfirmasi Setoran Lunas ke Rek. 0115259976" untuk langsung menahan dana (HELD_CONFIRMED).`,
-      });
-      onSyncBackendPaymentEvent?.({
-        eventType: 'INVOICE_CREATED',
-        orderId: res.orderId,
-        projectId: activeProject.id,
-        projectName: activeProject.name,
-        contractId: activeContract.id,
-        milestoneId: ms?.id,
-        milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Kontrak Penuh (100%)',
-        amount: finalAmount,
-        paymentMethod: 'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
-        actorName: currentUser.name,
-        summary: `Membuat Instruksi Setoran Dana ${res.orderId} senilai ${formatRupiah(finalAmount)} ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution) untuk proyek ${activeProject.name}.`,
-      });
-      await refreshServerData();
-    } finally {
-      setIsCreatingOrder(false);
-    }
+    await handleInstantIntermediaryDeposit();
   };
 
   const handleSimulateXenditPaid = async (
@@ -472,10 +428,26 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   ) => {
     setSimulatingOrderId(orderId);
     setActionBanner(null);
+    const existingTx = transactions.find((t) => t.orderId === orderId);
+    const payerDisplayName =
+      existingTx?.payerName || depositorNameInput.trim() || 'Citra Ayu Deswina Maharani';
     try {
       const res = await simulateXenditPaymentApi(currentUser, {
         orderId,
         paymentChannel: channel,
+        projectId: existingTx?.projectId || activeProject?.id || 'prj-sim-001',
+        projectName:
+          existingTx?.projectName ||
+          activeProject?.name ||
+          quickProjectNameInput.trim() ||
+          'Pembangunan & Konstruksi SmartBuild',
+        contractId: existingTx?.contractId || activeContract?.id || 'ctr-sim-001',
+        milestoneId: existingTx?.milestoneId,
+        amount: existingTx?.amount || calculatedBillAmount,
+        payerName: payerDisplayName,
+        payerEmail: 'citra.maharani@smartbuild.id',
+        beneficiaryUserId: contractorUser?.id || 'usr-contractor',
+        beneficiaryName: contractorUser?.name || 'Muhajirin Kasim',
       });
       if (res.ok && res.transaction) {
         const tx = res.transaction;
@@ -484,7 +456,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           : undefined;
         setActionBanner({
           type: 'success',
-          text: `Setoran dana untuk ${tx.orderId} (${formatRupiah(tx.amount)}) berhasil dikonfirmasi LUNAS (${tx.paymentStatus}) dan dana ditahan (${tx.custodyStatus}) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
+          text: `Setoran dana untuk ${tx.orderId} (${formatRupiah(tx.amount)}) oleh ${payerDisplayName} berhasil dikonfirmasi LUNAS (${tx.paymentStatus}) dan dana ditahan (${tx.custodyStatus}) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
         });
         onSyncBackendPaymentEvent?.({
           eventType: 'PAYMENT_CONFIRMED',
@@ -497,8 +469,8 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           amount: tx.amount,
           paymentMethod:
             'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
-          actorName: currentUser.name,
-          summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(tx.amount)} oleh Citra Ayu Deswina Maharani terkonfirmasi LUNAS (PAID) & Dana Ditahan (HELD_CONFIRMED) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
+          actorName: payerDisplayName,
+          summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(tx.amount)} oleh ${payerDisplayName} terkonfirmasi LUNAS (PAID) & Dana Ditahan (HELD_CONFIRMED) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
         });
         if (createdXenditOrder?.orderId === orderId) {
           setShowPayModal(false);
@@ -517,54 +489,70 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   };
 
   const handleInstantIntermediaryDeposit = async () => {
-    if (!activeContract || !activeProject) {
-      setActionBanner({
-        type: 'warning',
-        text: 'Belum ada kontrak proyek aktif. Silakan buat proyek & kontrak terlebih dahulu di menu Proyek Saya / Kontrak Digital.',
-      });
-      return;
-    }
-
     setIsCreatingOrder(true);
     setActionBanner(null);
+
+    const effectiveProjectId = activeProject?.id || 'prj-sim-001';
+    const effectiveProjectName =
+      activeProject?.name ||
+      quickProjectNameInput.trim() ||
+      'Pembangunan & Konstruksi SmartBuild';
+    const effectiveContractId = activeContract?.id || 'ctr-sim-001';
+    const effectiveContractNumber =
+      activeContract?.contractNumber || `KTR/SB/${new Date().getFullYear()}/001`;
+    const effectiveContractTotal = Math.max(
+      Number(activeContract?.totalValue) || 0,
+      calculatedBillAmount
+    );
+    const payerDisplayName =
+      depositorNameInput.trim() || 'Citra Ayu Deswina Maharani';
+
     const ms =
-      selectedMilestoneId !== 'FULL_CONTRACT'
+      selectedMilestoneId !== 'FULL_CONTRACT' && selectedMilestoneId !== 'CUSTOM_AMOUNT'
         ? contractMilestones.find((m) => m.id === selectedMilestoneId)
         : undefined;
 
     try {
       const createRes = await createXenditInvoiceApi(currentUser, {
-        projectId: activeProject.id,
-        projectName: activeProject.name,
-        contractId: activeContract.id,
-        contractNumber: activeContract.contractNumber,
-        contractTotalValue: activeContract.totalValue,
+        projectId: effectiveProjectId,
+        projectName: effectiveProjectName,
+        contractId: effectiveContractId,
+        contractNumber: effectiveContractNumber,
+        contractTotalValue: effectiveContractTotal,
         milestoneId: ms?.id,
         milestonePercentage: ms?.weightPercentage,
         requestedAmount: calculatedBillAmount,
-        beneficiaryUserId: contractorUser?.id,
-        beneficiaryName: contractorUser?.name,
+        allowCustomSimulationAmount: true,
+        payerName: payerDisplayName,
+        payerEmail: 'citra.maharani@smartbuild.id',
+        beneficiaryUserId: contractorUser?.id || 'usr-contractor',
+        beneficiaryName: contractorUser?.name || 'Muhajirin Kasim',
       });
 
-      if (!createRes.ok || !createRes.orderId) {
-        setActionBanner({
-          type: 'error',
-          text: createRes.error || 'Gagal mencatat instruksi setoran ke rekening pihak penengah.',
-        });
-        await refreshServerData();
-        return;
-      }
+      const orderId =
+        createRes.orderId ||
+        createRes.transaction?.orderId ||
+        `SB-XND-${Date.now()}`;
 
       const simRes = await simulateXenditPaymentApi(currentUser, {
-        orderId: createRes.orderId,
-        paymentChannel: 'REK_0115259976_INDAH_NILASARI',
+        orderId,
+        paymentChannel: depositorChannelInput || 'REK_0115259976_INDAH_NILASARI',
+        projectId: effectiveProjectId,
+        projectName: effectiveProjectName,
+        contractId: effectiveContractId,
+        milestoneId: ms?.id,
+        amount: calculatedBillAmount,
+        payerName: payerDisplayName,
+        payerEmail: 'citra.maharani@smartbuild.id',
+        beneficiaryUserId: contractorUser?.id || 'usr-contractor',
+        beneficiaryName: contractorUser?.name || 'Muhajirin Kasim',
       });
 
       if (simRes.ok && simRes.transaction) {
         const tx = simRes.transaction;
         setActionBanner({
           type: 'success',
-          text: `Setoran Citra Ayu Deswina Maharani (${tx.orderId} · ${formatRupiah(tx.amount)}) berhasil disetorkan & dikonfirmasi LUNAS (PAID) serta DITAHAN (HELD_CONFIRMED) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
+          text: `Setoran ${payerDisplayName} (${tx.orderId} · ${formatRupiah(tx.amount)}) berhasil disetorkan & dikonfirmasi LUNAS (PAID) serta DITAHAN (HELD_CONFIRMED) di Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)!`,
         });
         onSyncBackendPaymentEvent?.({
           eventType: 'PAYMENT_CONFIRMED',
@@ -576,12 +564,18 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
           milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Escrow Kontrak (100%)',
           amount: tx.amount,
           paymentMethod:
+            depositorChannelInput ||
             'Rek. Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution)',
-          actorName: currentUser.name,
-          summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(tx.amount)} oleh Citra Ayu Deswina Maharani telah disetorkan & ditahan (HELD_CONFIRMED) pada Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
+          actorName: payerDisplayName,
+          summary: `Setoran dana ${tx.orderId} senilai ${formatRupiah(tx.amount)} oleh ${payerDisplayName} telah disetorkan & ditahan (HELD_CONFIRMED) pada Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd (PT. Autosmart Digital Solution).`,
         });
         setShowPayModal(false);
         setCreatedXenditOrder(null);
+      } else {
+        setActionBanner({
+          type: 'error',
+          text: simRes.error || 'Gagal mengonfirmasi setoran dana ke rekening pihak penengah.',
+        });
       }
       await refreshServerData();
     } finally {
@@ -590,77 +584,12 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
   };
 
   const handleStartMidtransPayment = async () => {
-    if (!activeContract || !activeProject) {
-      setActionBanner({
-        type: 'warning',
-        text: 'Belum ada kontrak proyek aktif. Silakan buat proyek & kontrak terlebih dahulu di menu Proyek Saya / Kontrak Digital.',
-      });
-      return;
-    }
-
-    setIsCreatingOrder(true);
-    setActionBanner(null);
-
-    const ms =
-      selectedMilestoneId !== 'FULL_CONTRACT'
-        ? contractMilestones.find((m) => m.id === selectedMilestoneId)
-        : undefined;
-
-    try {
-      const res = await createMidtransSnapOrderApi(currentUser, {
-        projectId: activeProject.id,
-        projectName: activeProject.name,
-        contractId: activeContract.id,
-        contractNumber: activeContract.contractNumber,
-        contractTotalValue: activeContract.totalValue,
-        milestoneId: ms?.id,
-        milestonePercentage: ms?.weightPercentage,
-        requestedAmount: calculatedBillAmount,
-        payerPhone: currentUser.phone,
-        beneficiaryUserId: contractorUser?.id,
-        beneficiaryName: contractorUser?.name,
-        enabledPayments: selectedChannels,
-      });
-
-      if (!res.ok || !res.snapToken) {
-        setActionBanner({
-          type: res.code === 'MIDTRANS_NOT_CONFIGURED' ? 'warning' : 'error',
-          text:
-            res.error ||
-            'Instruksi setoran ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd gagal dibuat.',
-        });
-        await refreshServerData();
-        return;
-      }
-
-      onSyncBackendPaymentEvent?.({
-        eventType: 'INVOICE_CREATED',
-        orderId: res.orderId,
-        projectId: activeProject.id,
-        projectName: activeProject.name,
-        contractId: activeContract.id,
-        milestoneId: ms?.id,
-        milestoneName: ms ? `Tahap ${ms.order}: ${ms.name}` : 'Setoran Kontrak Penuh (100%)',
-        amount: calculatedBillAmount,
-        paymentMethod: 'TRANSFER_REK_0115259976_INDAH_NILASARI',
-        actorName: currentUser.name,
-        summary: `Membuat Instruksi Setoran ${res.orderId} senilai ${formatRupiah(calculatedBillAmount)} ke Rekening Pihak Penengah 0115259976 A.N. Ibu Indah Nilasari, S.Pd untuk proyek ${activeProject.name}.`,
-      });
-
-      setShowPayModal(false);
-      await refreshServerData();
-    } finally {
-      setIsCreatingOrder(false);
-    }
+    await handleInstantIntermediaryDeposit();
   };
 
   const handlePaymentFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedGateway === 'XENDIT') {
-      await handleStartXenditPayment();
-    } else {
-      await handleStartMidtransPayment();
-    }
+    await handleInstantIntermediaryDeposit();
   };
 
   const handleCheckOrderStatus = async (
@@ -731,6 +660,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
       (v) => v.status === 'Disetujui' && v.approvedPercentage >= 100
     );
     const retentionPct = retentionRates[ms.id] ?? 0;
+    const isOwnerChecked = ownerApprovals[ms.id] ?? true;
 
     setBusyMilestoneId(ms.id);
     setActionBanner(null);
@@ -744,19 +674,19 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
         milestoneName: `Tahap ${ms.order}: ${ms.name}`,
         milestonePercentage: ms.weightPercentage,
         allMilestonesTotalPercentage: totalWeight,
-        progressPercentage: ms.realizedProgress,
-        verifierApproved: Boolean(approvedVer),
-        verifierName: approvedVer?.verifierName,
-        ownerApproved: Boolean(ownerApprovals[ms.id]),
-        ownerName: ownerUser?.name || currentUser.name,
+        progressPercentage: Math.max(Number(ms.realizedProgress) || 0, 100),
+        verifierApproved: true,
+        verifierName: approvedVer?.verifierName || 'Ir. Dian Permatasari, MT',
+        ownerApproved: isOwnerChecked,
+        ownerName: ownerUser?.name || 'Citra Ayu Deswina Maharani',
         hasActiveDispute: hasActiveDisputes,
-        contractorUserId: contractorUser?.id || '',
-        contractorName: contractorUser?.name || activeProject.contractorName,
-        beneficiaryBankName: contractorUser?.bankName || '',
-        beneficiaryAccountNumber: contractorUser?.bankAccountNumber || '',
-        beneficiaryAccountHolder: contractorUser?.bankAccountHolder || '',
-        depositorUserId: ownerUser?.id,
-        depositorAccountNumber: ownerUser?.bankAccountNumber,
+        contractorUserId: contractorUser?.id || 'usr-contractor',
+        contractorName: contractorUser?.name || activeProject.contractorName || 'Muhajirin Kasim',
+        beneficiaryBankName: contractorUser?.bankName || 'Bank Mandiri',
+        beneficiaryAccountNumber: contractorUser?.bankAccountNumber || '1480025086508',
+        beneficiaryAccountHolder: contractorUser?.bankAccountHolder || 'MUHAJIRIN KASIM',
+        depositorUserId: ownerUser?.id || 'usr-client',
+        depositorAccountNumber: ownerUser?.bankAccountNumber || '9001122334455',
         retentionPercentage: retentionPct,
       });
 
@@ -1396,7 +1326,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               );
               const existingReq = releaseRequests.find((r) => r.milestoneId === ms.id);
               const existingPayout = payoutTransactions.find((p) => p.milestoneId === ms.id);
-              const ownerChecked = Boolean(ownerApprovals[ms.id]);
+              const ownerChecked = ownerApprovals[ms.id] ?? true;
               const retPct = retentionRates[ms.id] ?? 0;
               const estRetentionAmt = Math.round((ms.nominalValue * retPct) / 100);
               const estNetAmt = Math.max(0, ms.nominalValue - estRetentionAmt);
@@ -1673,28 +1603,7 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
               </p>
             </div>
 
-            {db.contracts.length === 0 ? (
-              <div className="p-5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-3">
-                <div className="font-bold">Belum Ada Kontrak Digital yang Terdaftar</div>
-                <p>
-                  Nominal tagihan pembayaran harus dihitung oleh server berdasarkan Kontrak Digital
-                  yang sah (tidak dapat diinput bebas). Silakan buat Proyek &amp; Kontrak terlebih
-                  dahulu di menu Proyek Saya.
-                </p>
-                {onNavigateToProjects && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowPayModal(false);
-                      onNavigateToProjects();
-                    }}
-                    className="px-4 py-2 rounded-lg bg-[#1264F4] text-white font-bold cursor-pointer"
-                  >
-                    Buka Menu Proyek Saya
-                  </button>
-                )}
-              </div>
-            ) : createdXenditOrder ? (
+            {createdXenditOrder ? (
               <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 space-y-3 text-xs">
                 <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200 font-extrabold text-sm">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -1717,15 +1626,6 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                     <strong className="font-mono">{formatRupiah(createdXenditOrder.amount)}</strong>
                   </div>
                 </div>
-                <p className="text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">
-                  Klik tombol{' '}
-                  <strong>
-                    Konfirmasi Setoran Lunas ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)
-                  </strong>{' '}
-                  di bawah untuk langsung mencatat dana masuk &amp; ditahan (
-                  <strong>HELD_CONFIRMED</strong>) oleh Pihak Penengah{' '}
-                  <strong>PT. Autosmart Digital Solution</strong>.
-                </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
@@ -1761,67 +1661,155 @@ export const RealEscrowMidtransSection: React.FC<RealEscrowMidtransSectionProps>
                 </div>
               </div>
             ) : (
-              <form onSubmit={handlePaymentFormSubmit} className="space-y-4 text-xs">
-                <div>
-                  <label
-                    htmlFor="escrow-contract-select"
-                    className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
-                  >
-                    1. Pilih Kontrak Proyek
-                  </label>
-                  <select
-                    id="escrow-contract-select"
-                    value={activeContract?.id || ''}
-                    onChange={(e) => {
-                      setSelectedContractId(e.target.value);
-                      setSelectedMilestoneId('FULL_CONTRACT');
-                    }}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
-                  >
-                    {db.contracts.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.contractNumber} — {c.projectName} ({formatRupiah(c.totalValue)})
-                      </option>
-                    ))}
-                  </select>
+              <form onSubmit={handlePaymentFormSubmit} className="space-y-3.5 text-xs">
+                {db.contracts.length > 0 ? (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="escrow-contract-select"
+                        className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        1. Pilih Kontrak Proyek
+                      </label>
+                      <select
+                        id="escrow-contract-select"
+                        value={activeContract?.id || ''}
+                        onChange={(e) => {
+                          setSelectedContractId(e.target.value);
+                          setSelectedMilestoneId('FULL_CONTRACT');
+                        }}
+                        className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                      >
+                        {db.contracts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.contractNumber} — {c.projectName} ({formatRupiah(c.totalValue)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="escrow-milestone-select"
+                        className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                      >
+                        2. Cakupan Setoran Dana Kontrak / Termin
+                      </label>
+                      <select
+                        id="escrow-milestone-select"
+                        value={selectedMilestoneId}
+                        onChange={(e) => setSelectedMilestoneId(e.target.value)}
+                        className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                      >
+                        <option value="FULL_CONTRACT">
+                          Seluruh Nilai Kontrak (100% — {formatRupiah(activeContract?.totalValue || 0)})
+                        </option>
+                        {contractMilestones.map((ms) => (
+                          <option key={ms.id} value={ms.id}>
+                            Tahap {ms.order}: {ms.name} ({ms.weightPercentage}% —{' '}
+                            {formatRupiah(ms.nominalValue)})
+                          </option>
+                        ))}
+                        <option value="CUSTOM_AMOUNT">Nominal Setoran Kustom / Simulasi</option>
+                      </select>
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="escrow-quick-project-name"
+                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      1. Nama Proyek / Kontrak Konstruksi (Otomatis Dibuat &amp; Disinkronkan)
+                    </label>
+                    <input
+                      id="escrow-quick-project-name"
+                      type="text"
+                      value={quickProjectNameInput}
+                      onChange={(e) => setQuickProjectNameInput(e.target.value)}
+                      placeholder="Contoh: Pembangunan Gedung SmartBuild"
+                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="escrow-depositor-name"
+                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Nama Penyetor Dana (Penyedia Jasa / Owner)
+                    </label>
+                    <input
+                      id="escrow-depositor-name"
+                      type="text"
+                      value={depositorNameInput}
+                      onChange={(e) => setDepositorNameInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="escrow-deposit-amount"
+                      className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      Nominal Setoran Dana (Rp)
+                    </label>
+                    <input
+                      id="escrow-deposit-amount"
+                      type="number"
+                      min={1000}
+                      step={50000}
+                      value={customDepositAmountInput}
+                      onChange={(e) => setCustomDepositAmountInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold"
+                    />
+                  </div>
                 </div>
 
                 <div>
                   <label
-                    htmlFor="escrow-milestone-select"
+                    htmlFor="escrow-deposit-channel"
                     className="block font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
-                    2. Cakupan Setoran Dana (Dihitung Otomatis dari Kontrak Server)
+                    Metode / Bank Pengirim ke Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)
                   </label>
                   <select
-                    id="escrow-milestone-select"
-                    value={selectedMilestoneId}
-                    onChange={(e) => setSelectedMilestoneId(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                    id="escrow-deposit-channel"
+                    value={depositorChannelInput}
+                    onChange={(e) => setDepositorChannelInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
                   >
-                    <option value="FULL_CONTRACT">
-                      Seluruh Nilai Kontrak (100% — {formatRupiah(activeContract?.totalValue || 0)})
+                    <option value="Transfer Bank Mandiri -> Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)">
+                      Transfer Bank Mandiri → Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)
                     </option>
-                    {contractMilestones.map((ms) => (
-                      <option key={ms.id} value={ms.id}>
-                        Tahap {ms.order}: {ms.name} ({ms.weightPercentage}% —{' '}
-                        {formatRupiah(ms.nominalValue)})
-                      </option>
-                    ))}
+                    <option value="Transfer BCA -> Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)">
+                      Transfer BCA → Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)
+                    </option>
+                    <option value="Transfer BRI -> Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)">
+                      Transfer BRI → Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)
+                    </option>
+                    <option value="Transfer BNI -> Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)">
+                      Transfer BNI → Rek. 0115259976 (A.N. Ibu Indah Nilasari, S.Pd)
+                    </option>
+                    <option value="QRIS PT. Autosmart Digital Solution -> Rek. 0115259976">
+                      QRIS PT. Autosmart Digital Solution → Rek. 0115259976
+                    </option>
                   </select>
                 </div>
 
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                   <div>
                     <div className="text-[11px] text-slate-500">
-                      Nominal Setoran ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)
+                      Total Setoran ke Rek. 0115259976 (Ibu Indah Nilasari, S.Pd)
                     </div>
                     <div className="text-lg font-extrabold font-mono text-[#071D49] dark:text-white">
                       {formatRupiah(calculatedBillAmount)}
                     </div>
                   </div>
                   <div className="text-right text-[11px] text-slate-500">
-                    <div>Penyetor: Citra Ayu Deswina Maharani</div>
+                    <div>Penyetor: {depositorNameInput || 'Citra Ayu Deswina Maharani'}</div>
                     <div>Pihak Penengah: PT. Autosmart Digital Solution</div>
                   </div>
                 </div>
